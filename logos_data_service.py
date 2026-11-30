@@ -144,9 +144,21 @@ PAGE_INSTS = {
 }
 
 
+def _db_alive(obj):
+    """False when a cached object's MySQL connection has gone (the server drops it after wait_timeout while the page sits
+    idle), so it is rebuilt with a fresh one before a write uses it instead of failing with 2006/2013."""
+    try:
+        obj.db._conn.ping()
+        return True
+    except Exception:
+        return False
+
+
 def instrument_for(page_id, site=None):
     if page_id not in PAGE_INSTS:
         raise ValueError(f'unknown instrument {page_id!r}')
+    if page_id in _instruments and not _db_alive(_instruments[page_id]):
+        del _instruments[page_id]
     if page_id not in _instruments:
         cls_id, site = PAGE_INSTS[page_id]
         cls = getattr(li, f'{cls_id.upper()}_Instrument')
@@ -600,6 +612,8 @@ _batches = {}
 def batch_for(page_id, inst):
     """The batch object (ie3_batch.IE3_batch / cats_batch.CATS_batch) of an in situ instrument: its update_fits() and
     _upsert_fits() are the weekly refit the batch scripts run, so the page refits exactly as they do."""
+    if page_id in _batches and not _db_alive(_batches[page_id]):
+        del _batches[page_id]
     if page_id not in _batches:
         cls, site = (ie3_batch.IE3_batch, inst.site) if inst.inst_id == 'ie3' else (cats_batch.CATS_batch, inst.site)
         obj = cls(site=site)
@@ -1929,6 +1943,7 @@ class Handler(socketserver.StreamRequestHandler):
                             raise
                         print(f"{req['op']}: {e}; reconnecting and retrying", flush=True)
                         _instruments.clear()
+                        _batches.clear()
                         out = OPS[req['op']](req)
             except KeyError as e:
                 out = {'error': f'missing or unknown {e}'}
