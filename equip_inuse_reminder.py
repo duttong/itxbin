@@ -99,7 +99,8 @@ def message(db, row, days, last_step, to):
         f"{days} days ago, and has no In Use date yet.",
         '',
         "If the site has put it in service, set the In Use date on its card:",
-        UNIT_URL.format(quote(row['gen_inv_id']), OM2_PROJECT.get(row['project'], row['project'] or 'hats_flask')),
+        UNIT_URL.format(quote(row['gen_inv_id']), 'pfp' if int(row['gen_type_num']) == 2     # om2 edits PCPs under PFPs
+                        else OM2_PROJECT.get(row['project'], row['project'] or 'hats_flask')),
         '',
     ]
     if hint:
