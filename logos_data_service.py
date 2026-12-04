@@ -47,7 +47,8 @@ writes must require a role here too.
     {"op": "tspreview", "inst": "m4", "kind": "mstar_global", ...}  what an export would write (the Plot button)
 
 PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS): a month at a time of the legacy prs_data_view data,
-with its hats.flags_internal tags; tagging, smoothing, saving, run notes and chromatograms are refused for it, Load jobs are not.
+with its hats.flags_internal tags; tagging, smoothing, saving and run notes are refused for it, Load jobs are not. Its chromatograms
+(op chrom) are read from the Perseus-1 GCwerks folder, as M4's: the quantitation ion and GCwerks' stored integration.
 Its Timeseries (prs_timeseries() in logos_timeseries_web.py) is read only too: no Multi-Tag and no Relative Stddev.
 
 tag, comment, save, copyall, runnotesave, jobqueue, jobcancel, tstag and tscomment change the database and need "role" rw or admin. They call the
@@ -463,7 +464,7 @@ def op_init(req):
         'insitu': is_insitu(inst),
         'read_only': is_read_only(inst),
         'months': by_month(inst),
-        'chrom': inst.inst_id != 'prs',
+        'chrom': True,
         'last_data': last_data_time(req['inst'], inst),
         'poly_cal': inst.inst_id in POLY_CAL_INSTS,
         'week_cal': inst.inst_id in WEEK_CAL_INSTS,
@@ -1006,6 +1007,27 @@ def _analyte_name(inst, pnum, channel):
     return None
 
 
+# The GC/MS instruments: a chromatogram holds every ion, on GCwerks channel 0, and the trace shown is the analyte's
+# quantitation mass.  logosint does not integrate them.  PRS is PR1 and PR2 together: they share one GCwerks folder,
+# Perseus-1 (logos_integ's pr1; /data/Perseus-1 on catsdata, /nfs/hats/Perseus-1 on omi), not Perseus_Instrument.gc_dir
+# (/hats/gc/pr1, its export results).
+MS_INSTS = ('m4', 'prs')
+CHROM_DIRS = {'prs': ('/nfs/hats/Perseus-1', '/hats/Perseus-1', '/data/Perseus-1')}
+
+
+def chrom_gc_dir(inst):
+    """The GCwerks folder an instrument's chromatograms are in, as this machine sees it."""
+    for d in CHROM_DIRS.get(inst.inst_id, ()):
+        if os.path.isdir(d):
+            return d
+    if inst.inst_id in CHROM_DIRS:
+        raise FileNotFoundError(f"no {inst.inst_id} GCwerks folder here (looked in {', '.join(CHROM_DIRS[inst.inst_id])})")
+    gc_dir = str(inst.gc_dir)
+    if not os.path.isdir(gc_dir) and os.path.isdir('/nfs' + gc_dir):      # omi mounts /hats under /nfs
+        gc_dir = '/nfs' + gc_dir
+    return gc_dir
+
+
 def logosint_peaks(inst, req):
     """The stored logosint integrations of the channel this injection's analyte is on, as
     (this analyte's peak, every peak of the channel), or None where the stored results are
@@ -1058,14 +1080,14 @@ def stored_peak(inst, req, gc_dir, channel, path, start_time, analyte, elapsed, 
         others = [as_peak(p) for p in runs]
         peak = next((p for p in others if p['name'] == prefix), None)
         # The GC/MS row holds every ion's peaks; only this trace's own can be fused with it.
-        if inst.inst_id == 'm4':
+        if inst.inst_id in MS_INSTS:
             masses = gcwerks_ms_quantitation_masses(gc_dir)
             norm = lambda v: ''.join(ch for ch in str(v).lower() if ch.isalnum())
             by_name = {norm(k): v for k, v in masses.items()}
             others = [p for p in others if p is peak or (mass is not None and by_name.get(norm(p['name'])) is not None
                                                           and abs(by_name[norm(p['name'])] - mass) < 0.5)]
     # The stored row holds every channel's peaks: keep the ones this channel's peak ids name, within their windows.
-    if got is None and inst.inst_id != 'm4':
+    if got is None and inst.inst_id not in MS_INSTS:
         try:
             pid_path = find_gcwerks_peakid_file(gc_dir, channel, start_time)
             windows = read_gcwerks_peak_windows(pid_path) if pid_path else ()
@@ -1164,7 +1186,7 @@ _li_cache = {}
 def logosint_run(inst, peak_src, gc_dir, channel, run):
     """logosint's integration of one run (its `peaks` output as a dict), or None; the last run is kept,
     as every peak of a chromatogram asks for it.  peak_src is 'logosint' or 'gcwerks': the parameter set."""
-    if LOGOSINT is None or inst.inst_id == 'm4':
+    if LOGOSINT is None or inst.inst_id in MS_INSTS:
         return None
     key = (peak_src, gc_dir, int(channel), run, int(inst.inst_num))
     if key not in _li_cache:
@@ -1267,19 +1289,16 @@ def op_chrom(req):
     (the analyte's quantitation ion on the GC/MS), the peak window, GCwerks' integration
     baseline and the limits that frame the peak.  c and f name it for logos_integ."""
     inst = instrument_for(req['inst'])
-    if inst.inst_id == 'prs':
-        raise ValueError('chromatograms are not shown here for PRS yet: use logos_integ (pr1)')
-    channel = gcwerks_channel_number(inst.inst_id, req.get('channel'), getattr(inst, 'site', ''))
-    gc_dir = str(inst.gc_dir)
-    if not os.path.isdir(gc_dir) and os.path.isdir('/nfs' + gc_dir):      # omi mounts /hats under /nfs
-        gc_dir = '/nfs' + gc_dir
+    # PRS rows have no channel (one GC/MS channel, as M4's)
+    channel = 0 if inst.inst_id == 'prs' else gcwerks_channel_number(inst.inst_id, req.get('channel'), getattr(inst, 'site', ''))
+    gc_dir = chrom_gc_dir(inst)
     path = find_gcwerks_chromatogram(gc_dir, _date(req['t']), channel)
     out = {'c': channel, 'f': os.path.basename(str(path))}
     if not req.get('data'):
         return out
     analyte = str(req.get('analyte') or '')
     mass = None
-    if inst.inst_id == 'm4':
+    if inst.inst_id in MS_INSTS:
         chrom = read_gcwerks_ms_chromatogram(path)
         window = gcwerks_peak_window(gc_dir, channel, chrom.start_time, analyte)
         mass = window.mass if window is not None else None
