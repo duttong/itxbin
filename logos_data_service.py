@@ -46,6 +46,9 @@ writes must require a role here too.
     {"op": "tsrelstd", "inst": "m4", "analyte": "CFC-11", "start": 2025, "end": 2026}   the Relative Stddev figure
     {"op": "tspreview", "inst": "m4", "kind": "mstar_global", ...}  what an export would write (the Plot button)
 
+PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS): a month at a time of the legacy prs_data_view data,
+with its hats.flags_internal tags; tagging, smoothing, saving, run notes and chromatograms are refused for it, Load jobs are not.
+
 tag, comment, save, copyall, runnotesave, jobqueue, jobcancel, tstag and tscomment change the database and need "role" rw or admin. They call the
 same instrument and tagging code as logos_data. The account running the
 service decides what it can write: its ~/.db_rw.cnf login.
@@ -141,7 +144,14 @@ PAGE_INSTS = {
     'ie3-smo': ('ie3', 'smo'),
     'brw': ('cats', 'brw'), 'sum': ('cats', 'sum'), 'nwr': ('cats', 'nwr'), 'mlo': ('cats', 'mlo'),
     'spo': ('cats', 'spo'), 'smo_cats': ('cats', 'smo'),
+    'pr1': ('prs', None),       # Perseus PR1 + PR2 (lds rights and logos_integ use 'pr1'), from the legacy hats.analysis tables
 }
+# Instruments the page shows but cannot change: PRS mole fractions come from the legacy (Matlab) chain in hats.mole_fractions
+# and its tags are hats.flags_internal, so there is no tagging, smoothing or Save for it here (as the desktop).  Load jobs are
+# still allowed (logos_jobs.INSTS).
+READ_ONLY_INSTS = frozenset({'prs'})
+# Flask instruments listed by calendar month instead of by GC run (PRS has no run_time: a month of continuous traffic).
+MONTH_RUN_INSTS = frozenset({'prs'})
 
 
 def _db_alive(obj):
@@ -172,6 +182,20 @@ def instrument_for(page_id, site=None):
 
 def is_insitu(inst):
     return inst.inst_id in ('ie3', 'cats')
+
+
+def is_read_only(inst):
+    return inst.inst_id in READ_ONLY_INSTS
+
+
+def by_month(inst):
+    """True where the run list is calendar months (in situ, PRS), not GC run times."""
+    return is_insitu(inst) or inst.inst_id in MONTH_RUN_INSTS
+
+
+def prs_inst_sql(inst):
+    """The inst_num IN (...) list of PRS's instruments (PR1, PR2)."""
+    return ','.join(str(int(n)) for n in inst.inst_nums)
 
 
 def id_column(inst):
@@ -239,6 +263,12 @@ def points_json(instrument, df, detrend=False):
     out['extra'] = {c: _column(df[c], 'num') for c in getattr(instrument, 'ADDITIONAL_DATA_COLUMNS', ()) if c in df.columns}
     out.update(_event_columns(instrument, df))
     out.update(_tank_fill_column(instrument, df))
+    if instrument.inst_id == 'prs':
+        # which of PR1/PR2 ran each point, and prs_data_view's suspicious (the info overlay's flag where PRS has no info tags)
+        if 'inst_id' in df.columns:
+            out['inst'] = _column(df['inst_id'], 'str')
+        if 'suspicious' in df.columns:
+            out['susp'] = _column(df['suspicious'], 'num')
     if detrend:
         out['detrend'] = detrend_summary(instrument, df)
     return out
@@ -279,8 +309,14 @@ def _event_columns(instrument, df):
     nums = sorted({int(x) for x in pd.to_numeric(df['analysis_num'], errors='coerce').dropna()})
     if not nums:
         return {}
-    rows = instrument.doquery(f"SELECT num, hatsflask_event_num AS h, ccgg_event_num AS c FROM hats.ng_analysis "
-                              f"WHERE num IN ({','.join(map(str, nums))})") or []
+    if instrument.inst_id == 'prs':
+        # hats.analysis: hatsflask_event_num for HATS flasks; event_num is the ccgg.flask_event of the others (PFP, CCGG),
+        # while a HATS row's event_num is what was parsed from its sample name (a pair id before 2026-08-29), so not used.
+        rows = instrument.doquery(f"SELECT num, hatsflask_event_num AS h, IF(sample_type = 'HATS', NULL, event_num) AS c "
+                                  f"FROM hats.analysis WHERE num IN ({','.join(map(str, nums))})") or []
+    else:
+        rows = instrument.doquery(f"SELECT num, hatsflask_event_num AS h, ccgg_event_num AS c FROM hats.ng_analysis "
+                                  f"WHERE num IN ({','.join(map(str, nums))})") or []
     ev = {int(r['num']): (int(r['h'] or 0) or None, int(r['c'] or 0) or None) for r in rows}
     keys = [ev.get(int(a), (None, None)) if pd.notna(a) else (None, None)
             for a in pd.to_numeric(df['analysis_num'], errors='coerce')]
@@ -317,6 +353,8 @@ def detrend_summary(instrument, df):
 
 def tags_for(instrument, df):
     """{row position: [[tag_num, comment], ...]} from the instrument's tag table."""
+    if instrument.inst_id == 'prs':
+        return prs_tags_for(instrument, df)
     tag_table, tag_key, _mf_table, idc = _TagHost(instrument)._tag_table_info()
     if idc not in df.columns:
         return {}
@@ -330,6 +368,25 @@ def tags_for(instrument, df):
         for r in rows:
             by_mf.setdefault(int(r['n']), []).append([int(r['t']), r['c'] or ''])
     return {str(i): by_mf[int(n)] for i, n in enumerate(nums) if pd.notna(n) and int(n) in by_mf}
+
+
+def prs_tags_for(instrument, df):
+    """PRS tags, read only: hats.flags_internal rows of the analyte, by (analysis_num, parameter_num), what
+    prs_data_view's rejected and suspicious come from.  The same {row position: [[tag_num, comment], ...]}."""
+    if df.empty or not {'analysis_num', 'parameter_num'} <= set(df.columns):
+        return {}
+    anums = pd.to_numeric(df['analysis_num'], errors='coerce')
+    ids = sorted({int(n) for n in anums.dropna()})
+    pnum = int(df['parameter_num'].iloc[0])
+    by_anum = {}
+    for i in range(0, len(ids), 5000):
+        rows = instrument.doquery(
+            'SELECT analysis_num n, tag_num t, comment c FROM hats.flags_internal '
+            f"WHERE parameter_num = %s AND tag_num IS NOT NULL AND analysis_num IN ({','.join(map(str, ids[i:i + 5000]))}) "
+            'ORDER BY tag_num', [pnum]) or []
+        for r in rows:
+            by_anum.setdefault(int(r['n']), []).append([int(r['t']), r['c'] or ''])
+    return {str(i): by_anum[int(n)] for i, n in enumerate(anums) if pd.notna(n) and int(n) in by_anum}
 
 
 _tagdict = None
@@ -376,6 +433,8 @@ def last_data_time(page_id, inst):
     if is_insitu(inst):      # an in situ run_time is when a continuous GC run began (weeks ago): the latest analysis counts
         rows = inst.doquery('SELECT MAX(analysis_time) t FROM hats.ng_insitu_analysis WHERE inst_num = %s AND site_num = %s',
                             [int(inst.inst_num), int(inst.site_num)])
+    elif inst.inst_id == 'prs':
+        rows = inst.doquery(f'SELECT MAX(analysis_datetime) t FROM hats.analysis WHERE inst_num IN ({prs_inst_sql(inst)})')
     else:
         rows = inst.doquery('SELECT MAX(run_time) t FROM hats.ng_analysis WHERE inst_num = %s', [int(inst.inst_num)])
     t = rows[0]['t'] if rows and rows[0]['t'] is not None else None
@@ -391,8 +450,19 @@ def op_init(req):
     cfg.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logosdata', 'logos_data.conf'))
     section = f'instrument.{inst.inst_id}'
     by_type = inst.inst_id in ('m4', 'prs')      # what Samples/Standard autoscaling keys on, as logos_data
+    if is_insitu(inst):
+        run_types = [['All', None], ['Air Samples', None], ['Calibrations', None]]
+    elif inst.inst_id == 'prs':
+        # A PRS month holds every sample type: the run type picks the points shown (its run_type_num, the plot's group),
+        # not the months listed.
+        run_types = [[k, None if v is None else int(inst.SAMPLE_TYPE_NUM[v])] for k, v in inst.RUN_TYPE_MAP.items()]
+    else:
+        run_types = [[k, v] for k, v in inst.RUN_TYPE_MAP.items()]
     return {
         'insitu': is_insitu(inst),
+        'read_only': is_read_only(inst),
+        'months': by_month(inst),
+        'chrom': inst.inst_id != 'prs',
         'last_data': last_data_time(req['inst'], inst),
         'poly_cal': inst.inst_id in POLY_CAL_INSTS,
         'week_cal': inst.inst_id in WEEK_CAL_INSTS,
@@ -406,7 +476,7 @@ def op_init(req):
         },
         'analytes': analyte_list(inst),
         'default_analyte': cfg.get(section, 'default_analyte', fallback=None),
-        'run_types': [['All', None], ['Air Samples', None], ['Calibrations', None]] if is_insitu(inst) else [[k, v] for k, v in inst.RUN_TYPE_MAP.items()],
+        'run_types': run_types,
         'response': inst.response_type,
         'start': str(inst.start_date)[:8],
         'legend_chronological': bool(getattr(inst, 'LEGEND_CHRONOLOGICAL', False)),
@@ -417,7 +487,7 @@ def op_init(req):
         'info_tags': sorted(_INFO_TAG_NUMS),
         'tag_layout': [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
-        'change_run_type': not is_insitu(inst) and _conf_bool(inst, 'change_run_type'),
+        'change_run_type': not by_month(inst) and not is_read_only(inst) and _conf_bool(inst, 'change_run_type'),
         'dry_run': bool(DRY_RUN),
     }
 
@@ -431,6 +501,13 @@ def op_runs(req):
         first = max(pd.Timestamp(start), pd.Timestamp(str(inst.start_date)[:8])).to_period('M')
         last = min(pd.Timestamp(end), pd.Timestamp.utcnow().tz_localize(None)).to_period('M')
         return {'chunks': True, 'runs': [[str(m), []] for m in pd.period_range(first, last, freq='M')] if first <= last else []}
+    if inst.inst_id == 'prs':
+        # PRS: the months that have analyses, newest data on PR2 (238) and older on PR1 (58)
+        rows = inst.doquery(
+            "SELECT DATE_FORMAT(analysis_datetime, '%%Y-%%m') m, COUNT(*) n FROM hats.analysis "
+            f'WHERE inst_num IN ({prs_inst_sql(inst)}) AND analysis_datetime BETWEEN %s AND %s GROUP BY m ORDER BY m',
+            [start, end]) or []
+        return {'chunks': True, 'runs': [[str(r['m']), []] for r in rows if r['m']]}
     rows = inst.doquery(
         'SELECT run_time, GROUP_CONCAT(DISTINCT run_type_num) types FROM hats.ng_analysis '
         f"WHERE inst_num = {int(inst.inst_num)} AND run_time BETWEEN '{start}' AND '{end}' "
@@ -448,8 +525,8 @@ def _note_run(req):
     """The instrument and run time of a run-notes request.  In situ entries are months and
     weeks, not GC runs, so they have no notes here (the desktop asks for a GC run first)."""
     inst = instrument_for(req['inst'])
-    if is_insitu(inst):
-        raise ValueError('run notes are for flask and tank instruments')
+    if by_month(inst):
+        raise ValueError('run notes are for flask and tank instruments with GC runs')
     return inst, _date(req['run'])
 
 
@@ -517,8 +594,8 @@ WEEK_ID = re.compile(r'\d{4}-\d{2}-\d{2}')
 
 
 def run_range(inst, run):
-    """(start, end) for load_data: a run_time for both ends, or an in situ month's first and last second."""
-    if is_insitu(inst):
+    """(start, end) for load_data: a run_time for both ends, or a month's first and last second (in situ, PRS)."""
+    if by_month(inst):
         if not MONTH_ID.fullmatch(str(run)):
             raise ValueError(f'bad month {run!r}')
         month = pd.Period(run, freq='M')
@@ -584,9 +661,13 @@ _HAND_TAGS = frozenset(t for section, entries in _TAG_LAYOUT if section != 'Auto
                        for e in entries for t in e[2:] if t)
 
 
-def _may_write(req):
+def _may_write(req, data=True):
+    """A write needs rw or admin; a data write (tags, smoothing, saves, notes) also an instrument that can be changed here.
+    data=False for the Load page's jobs, which a read-only instrument (PRS) still has."""
     if req.get('role') not in ('rw', 'admin'):
         raise PermissionError(f"{req.get('user') or 'you'} cannot change {req.get('inst')} data")
+    if data and req.get('inst') in PAGE_INSTS and PAGE_INSTS[req['inst']][0] in READ_ONLY_INSTS:
+        raise PermissionError(f"{req['inst']} is read only on this page: its tags and mole fractions are not edited here")
 
 
 def _audit(req, what):
@@ -679,6 +760,8 @@ def _refit_wanted(inst, req):
 def _recalculated(req):
     """The run as it stands in the database, smoothed and with mole fractions recalculated
     in memory (with another smoothing method if asked): what Save would write."""
+    if is_read_only(instrument_for(req['inst'])):
+        raise ValueError(f"{req['inst']} mole fractions are not recalculated here (they come from its legacy processing chain)")
     inst, df = _load(req)
     if df is None:
         return inst, None
@@ -1183,6 +1266,8 @@ def op_chrom(req):
     (the analyte's quantitation ion on the GC/MS), the peak window, GCwerks' integration
     baseline and the limits that frame the peak.  c and f name it for logos_integ."""
     inst = instrument_for(req['inst'])
+    if inst.inst_id == 'prs':
+        raise ValueError('chromatograms are not shown here for PRS yet: use logos_integ (pr1)')
     channel = gcwerks_channel_number(inst.inst_id, req.get('channel'), getattr(inst, 'site', ''))
     gc_dir = str(inst.gc_dir)
     if not os.path.isdir(gc_dir) and os.path.isdir('/nfs' + gc_dir):      # omi mounts /hats under /nfs
@@ -1653,7 +1738,9 @@ def op_jobs(req):
         raise
     now = logos_dates.now_utc()
     return {'jobs': [_job_json(r) for r in rows], 'now': logos_dates.sql(now),
-            'insts': {k: {'inst_num': v['inst_num'], 'reload_steps': v['reload']} for k, v in logos_jobs.INSTS.items()},
+            'insts': {k: {'inst_num': v['inst_num'], 'reload_steps': v['reload'], 'fetch': v.get('fetch'),
+                          'actions': list(v.get('actions', ('fetch', 'reload', 'recalc'))), 'open_end': bool(v.get('open_end'))}
+                      for k, v in logos_jobs.INSTS.items()},
             'default_start': logos_dates.sql(logos_dates.default_start(now))}
 
 
@@ -1661,7 +1748,7 @@ def op_jobqueue(req):
     """Queue a Load job: action fetch (the daily ingest now), reload (load + recalculate a range, optionally
     re-integrating in GCwerks first) or recalc (mole fractions only).  start/end are logos_dates DATEs (UTC,
     end inclusive; no end = now)."""
-    _may_write(req)
+    _may_write(req, data=False)
     inst = req.get('inst')
     action = req.get('action')
     if action == 'means':
@@ -1696,10 +1783,15 @@ def op_jobqueue(req):
                'VALUES (%s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP())',
                [inst, logos_jobs.INSTS[inst]['inst_num'], action, logos_dates.sql(start), logos_dates.sql(end), upd,
                 str(req.get('user') or '')[:64]])
-    rows = db.doquery(f'SELECT MAX(num) num FROM {JOB_TABLE} WHERE inst = %s AND requested_by = %s',
-                      [inst, str(req.get('user') or '')[:64]]) or []
-    _audit(req, f"job {action} {logos_dates.sql(start)}..{logos_dates.sql(end)} update={upd}")
-    return {'queued': int(rows[0]['num']) if rows and rows[0]['num'] is not None else None}
+    user = str(req.get('user') or '')[:64]
+    rows = db.doquery(f'SELECT num, inst, action FROM {JOB_TABLE} WHERE requested_by = %s ORDER BY num DESC LIMIT 1', [user]) or []
+    # As _queue_means: an ENUM inst column without this instrument (pr1 was added after m4, fe3, ie3-smo) stores '' with no
+    # error on a non-strict server, and the worker would never run the job.
+    if not rows or rows[0]['inst'] != inst or rows[0]['action'] != action:
+        got = f"inst={rows[0]['inst']!r} action={rows[0]['action']!r}" if rows else 'no row'
+        raise ValueError(f"{JOB_TABLE} did not store the job as asked ({got}): add {inst!r} to its inst column if it is an ENUM")
+    _audit(req, f"job {rows[0]['num']} {action} {logos_dates.sql(start)}..{logos_dates.sql(end)} update={upd}")
+    return {'queued': int(rows[0]['num'])}
 
 
 def _queue_means(req):
@@ -1736,7 +1828,7 @@ def _queue_means(req):
 
 def op_jobcancel(req):
     """Cancel a job that hasn't started."""
-    _may_write(req)
+    _may_write(req, data=False)
     db = _jobs_db()
     num = int(req['num'])
     rows = db.doquery(f'SELECT inst, status FROM {JOB_TABLE} WHERE num = %s', [num]) or []
