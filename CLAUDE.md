@@ -35,7 +35,10 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
   (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from
   `prs_data_view` (the legacy chain, not `prs_analysis`/`prs_mole_fractions`), the run type picking the plot groups
-  shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes/chrom are refused.
+  shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes are refused.
+  Chrom View works as M4's (`MS_INSTS`: GC/MS, channel 0, the quantitation ion, GCwerks' stored integration), from the
+  Perseus-1 GCwerks folder PR1 and PR2 share (`CHROM_DIRS`: /nfs/hats/Perseus-1 on omi), not `Perseus_Instrument.gc_dir`.
+  Web only: the desktop's Chrom View still fails for PRS (no channel; it reads `gc_dir`).
   Its Timeseries view is read only too (see the Timeseries section). Its Load jobs run `prs_ingest.py` (`fetch` =
   export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; no `recalc`, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
