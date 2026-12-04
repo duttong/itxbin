@@ -37,10 +37,11 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   `prs_data_view` (the legacy chain, not `prs_analysis`/`prs_mole_fractions`), the run type picking the plot groups
   shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes/chrom are refused.
   No Timeseries view yet (`LD_TS_SKIP` on the page). Its Load jobs run `prs_ingest.py` (`fetch` = export + load from
-  last month; `reload` = `--steps [update,]export,load -s ..`; no `recalc`, `INSTS['pr1']['actions']`), which wraps
-  the Perseus_Scripts repo deployed as `itxbin/Perseus_Scripts/` (`pr1_export.py YYMM`, `pr1_gcwerks2db.py YYMM` into
-  `hats.analysis`/`raw_data`/`ancillary_data`/`flags_internal`) under lock `pr1`. Both tools take a start month only,
-  so a range's end is not used. `ng_ingest_jobs.inst` is VARCHAR(16) (checked on db-int2 2026-12-04), so new
+  last month; `reload` = `--steps [update,]export,load -s .. -e ..`; no `recalc`, `INSTS['pr1']['actions']`), which
+  wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
+  `pr1`: `pr1_export.py` (gcexport from the start's month) and `pr1_gcwerks2db.py` (into `hats.analysis`/`raw_data`/
+  `ancillary_data`/`flags_internal`, from the exact start), both with `-e END` when the end is in the past (needs
+  Perseus_Scripts from 2026-12). `ng_ingest_jobs.inst` is VARCHAR(16) (checked on db-int2 2026-12-04), so new
   instrument ids need no table change; jobqueue still reads the row back to catch a job not stored as asked.
 - `means` jobs (IE3 and the CATS sites, `logos_jobs.MEANS_INSTS`) run `insitu_monthly_means_batch.py
   <ie3 | cats SITE> [-p PNUM] -i`, queued by the Data view's Multi-Tag panel ("Monthly means": this

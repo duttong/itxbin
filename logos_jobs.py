@@ -44,8 +44,8 @@ LOG_CAP = 60_000          # bytes of log kept in the row (the tail)
 LOG_FLUSH_S = 3.0         # how often streaming output is written to the row
 
 # The page's instrument ids. reload: the steps a reload runs (update is added in front when asked); fetch: what the
-# daily run does, in words for the page; actions: the job kinds offered (default: fetch, reload, recalc); open_end: a range
-# runs from its start month to the newest data whatever its end.
+# daily run does, in words for the page; actions: the job kinds offered (default: fetch, reload, recalc); open_end: True
+# for an instrument whose range runs from its start month to the newest data whatever its end (none now).
 INSTS = {
     "m4":      dict(inst_num=192, script="m4_ingest.py",  args=[],                reload=["load", "batch"]),
     "fe3":     dict(inst_num=193, script="fe3_ingest.py", args=[],                reload=["export", "load", "batch"]),
@@ -54,7 +54,7 @@ INSTS = {
     # inst_num is PR1's, the system's analyte-list instrument; the loader picks 58 or 238 per analysis by date.
     "pr1":     dict(inst_num=58,  script="prs_ingest.py", args=[],                reload=["export", "load"],
                     fetch="export from GCwerks and load into the hats tables, from the start of last month",
-                    actions=("fetch", "reload"), open_end=True),     # its export and loader take a start month only
+                    actions=("fetch", "reload")),
 }
 # The in situ instruments whose monthly means (hats.ng_insitu_monthly_means) a 'means' job refreshes, by the page's
 # instrument id (logos_data_service PAGE_INSTS): inst_num and the insitu_monthly_means_batch.py arguments.
