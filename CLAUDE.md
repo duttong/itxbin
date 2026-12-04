@@ -40,8 +40,8 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   last month; `reload` = `--steps [update,]export,load -s ..`; no `recalc`, `INSTS['pr1']['actions']`), which wraps
   the Perseus_Scripts repo deployed as `itxbin/Perseus_Scripts/` (`pr1_export.py YYMM`, `pr1_gcwerks2db.py YYMM` into
   `hats.analysis`/`raw_data`/`ancillary_data`/`flags_internal`) under lock `pr1`. Both tools take a start month only,
-  so a range's end is not used. If `ng_ingest_jobs.inst` is an ENUM it needs `'pr1'`: jobqueue reads the row back and
-  says so.
+  so a range's end is not used. `ng_ingest_jobs.inst` is VARCHAR(16) (checked on db-int2 2026-12-04), so new
+  instrument ids need no table change; jobqueue still reads the row back to catch a job not stored as asked.
 - `means` jobs (IE3 and the CATS sites, `logos_jobs.MEANS_INSTS`) run `insitu_monthly_means_batch.py
   <ie3 | cats SITE> [-p PNUM] -i`, queued by the Data view's Multi-Tag panel ("Monthly means": this
   analyte or all). They need `ng_ingest_jobs.parameter_num` (NULL = every analyte); only means jobs
