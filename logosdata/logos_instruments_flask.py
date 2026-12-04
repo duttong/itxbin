@@ -896,7 +896,7 @@ class Perseus_Instrument(HATS_DB_Functions):
         3: 'h',   # CCGG flask
         4: 'P',   # test
         5: 's',   # PFP
-        6: 'v',   # blank
+        6: '^',   # blank (up; burn is down)
         7: '^',   # tank
         8: 'D',   # std
         9: 'v',   # burn
