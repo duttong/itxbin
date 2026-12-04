@@ -184,6 +184,57 @@ class M4PfpRmsTests(unittest.TestCase):
         self.assertAlmostEqual(rms, 0.04)
 
 
+class TestSampleRmsTests(unittest.TestCase):
+    """Test samples (run type 10) pair their own repeat injections; nothing to pair gives n=0."""
+
+    def setUp(self):
+        from logos_instruments import Normalizing
+
+        self.normalizing = Normalizing('m4', 8, 'run_type_num', 'area')
+
+    @staticmethod
+    def rows(spec):
+        return pd.DataFrame(
+            [{'analysis_datetime': pd.Timestamp('2026-12-03 19:00') + pd.Timedelta(minutes=15 * i),
+              'port_info': label, 'port': port, 'run_type_num': rt, 'normalized_resp': resp}
+             for i, (label, port, rt, resp) in enumerate(spec)]
+        ).assign(run_time=pd.Timestamp('2026-12-03 14:54:00'), rejected=0,
+                 sample_id='0', pair_id_num=0, flask_port=np.nan)
+
+    def test_test_samples_use_repeat_injections(self):
+        df = self.rows([
+            ('t1110_0063', 3, 10, 1.07), ('t1110_0063', 3, 10, 1.08),
+            ('esx-3608', 14, 8, 1.00),
+            ('t1110_1010', 5, 10, 1.07), ('t1110_1010', 5, 10, 1.05),
+            ('t1110_control', 6, 10, 1.06),                     # one injection: no replicate
+        ])
+        rms, count = self.normalizing.sample_diffs(df, verbose=False)
+        self.assertEqual(count, 2)
+        self.assertAlmostEqual(rms, np.sqrt((0.01**2 + 0.02**2) / 2))
+
+    def test_tests_on_one_port_are_separate_samples(self):
+        df = self.rows([
+            ('t1065_control', 12, 10, 1.00), ('t1065_201mm', 12, 10, 1.50),
+            ('t1065_control', 12, 10, 1.01),
+        ])
+        rms, count = self.normalizing.sample_diffs(df, verbose=False)
+        self.assertEqual(count, 1)
+        self.assertAlmostEqual(rms, 0.01)
+
+    def test_tanks_without_underscore_do_not_pair_with_each_other(self):
+        df = self.rows([
+            ('THD 31224-5139', 4, 7, 1.10), ('THD 31224-5140', 8, 7, 1.20),
+            ('sx-3604_Grav_A', 13, 7, 1.00), ('sx-3604_Grav_B', 15, 7, 1.03),
+        ])
+        rms, count = self.normalizing.sample_diffs(df, verbose=False)
+        self.assertEqual(count, 1)
+        self.assertAlmostEqual(rms, 0.03)
+
+    def test_nothing_to_pair_is_n_zero(self):
+        df = self.rows([('esx-3608', 14, 8, 1.0), ('zero_air', 2, 7, 1.0)])
+        self.assertEqual(self.normalizing.sample_diffs(df, verbose=False)[1], 0)
+
+
 class M4PfpEventResolverTests(unittest.TestCase):
     class FakeDB:
         def __init__(self, exact=None, recent=None, exact_sequence=None):

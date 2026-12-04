@@ -302,7 +302,11 @@ def detrend_summary(instrument, df):
         if stats.empty:
             return None
         rms = dict(zip(stats['detrend_method_num'], stats['rep_resp_rms']))
-        rows = [[m, DETREND_LABELS[m], round(float(rms[m]), 4)] for m in order if m in rms and np.isfinite(rms[m])]
+        # a method with nothing to compare (no pairs: sample_diffs gives 0.0, n=0) is left out, not shown as 0.0000
+        ncol = 'pair_resp_n' if 'pair_resp_n' in stats.columns else 'rep_resp_n' if 'rep_resp_n' in stats.columns else None
+        count = dict(zip(stats['detrend_method_num'], stats[ncol])) if ncol else {}
+        rows = [[m, DETREND_LABELS[m], round(float(rms[m]), 4)] for m in order
+                if m in rms and np.isfinite(rms[m]) and (not count or count.get(m, 0) > 0)]
         inst_num = int(df['inst_num'].iloc[0]) if 'inst_num' in df.columns and len(df) else int(instrument.inst_num)
         return {'title': 'SD of reference' if inst_num == 220 else 'Sample Pair RMS', 'rows': rows,
                 'best': int(best) if best is not None else None} if rows else None

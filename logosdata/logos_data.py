@@ -3031,11 +3031,15 @@ class MainWindow(QMainWindow, TagCRUDMixin):
                         rms = stats_df.at[m, 'rep_resp_rms']
                         if pd.isna(rms):
                             continue
+                        # nothing to compare (no pairs): sample_diffs gives 0.0 with n=0
+                        ncol = next((c for c in ('pair_resp_n', 'rep_resp_n') if c in stats_df.columns), None)
+                        if ncol and not stats_df.at[m, ncol] > 0:
+                            continue
                         label = labels.get(m, f"Method {m}")
                         marker = "● " if best_method == m else "  "
                         lines.append(f"{marker}{label:>{label_width}}: {rms:<8.4f}")
 
-                    if lines:
+                    if len(lines) > 1:
                         legend_handles.append(Line2D([], [], linestyle='None', label='\u2009'))
                         legend_handles.append(
                             Line2D(

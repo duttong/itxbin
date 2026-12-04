@@ -1560,10 +1560,11 @@ class Normalizing():
         return out
 
     def extract_digits(self, s: str) -> str:
-        """Extract digits from the serial portion, ignoring prefix and the last underscore part."""
-        # Split on '_' but remove the last part
+        """Extract digits from the serial portion, ignoring prefix and the last underscore part.
+        A label without an underscore is all serial ('THD 31224-5139'), so tanks named that way
+        do not all share an empty serial and pair with each other."""
         parts = s.split('_')
-        core = "_".join(parts[:-1])  # everything except the last section
+        core = "_".join(parts[:-1]) if len(parts) > 1 else s   # everything except the last section
         return ''.join(re.findall(r'\d+', core))
 
 
@@ -1603,7 +1604,9 @@ class Normalizing():
         """
         Compute sample pair RMS differences (normalized_resp) for flask (run_type_num == 1)
         and tank (run_type_num == 7) data for a single run_time.  For M4, also
-        compare PFP flask ports 1/2, 3/4, etc. within each PFP inlet.
+        compare PFP flask ports 1/2, 3/4, etc. within each PFP inlet.  Test samples
+        (run_type_num == 10) carry no pair information, so each one's repeat injections
+        are its replicates: successive injection differences within one port_info.
 
         Returns
         -------
@@ -1703,7 +1706,28 @@ class Normalizing():
         else:
             pfp_resp_diff = pd.Series(dtype='float64')
 
-        # ---------- Combine flask + tank + M4 PFP replicate diffs ----------
+        # ---------- Test samples (run_type_num == 10) ----------
+        # A test sample ('t1110_0063', 't1110_control') has no pair partner; its own
+        # repeat injections are compared instead, in injection order.
+        test_resp_diff = pd.Series(dtype='float64')
+        test_df = df.loc[df['run_type_num'] == 10].copy()
+        if not test_df.empty:
+            if 'port_info' in test_df.columns and test_df['port_info'].notna().any():
+                test_df['_sample'] = test_df['port_info'].fillna('').astype(str).str.strip()
+            elif 'port' in test_df.columns:
+                test_df['_sample'] = test_df['port'].astype(str)
+            else:
+                test_df['_sample'] = ''
+            test_df['normalized_resp'] = pd.to_numeric(test_df['normalized_resp'], errors='coerce')
+            test_df = test_df.loc[test_df['_sample'].ne('') & test_df['normalized_resp'].notna()]
+            if 'analysis_datetime' in test_df.columns:
+                test_df = test_df.sort_values('analysis_datetime', kind='stable')
+            if not test_df.empty:
+                test_resp_diff = (
+                    test_df.groupby('_sample', sort=False)['normalized_resp'].diff().dropna()
+                )
+
+        # ---------- Combine flask + tank + M4 PFP + test replicate diffs ----------
         resp_pieces = []
         if not flask_df['resp_diff'].empty:
             resp_pieces.append(flask_df['resp_diff'])
@@ -1711,6 +1735,8 @@ class Normalizing():
             resp_pieces.append(tank_df['resp_diff'])
         if not pfp_resp_diff.empty:
             resp_pieces.append(pfp_resp_diff)
+        if not test_resp_diff.empty:
+            resp_pieces.append(test_resp_diff)
 
         if resp_pieces:
             combined_resp_diff = pd.concat(resp_pieces, ignore_index=True)
