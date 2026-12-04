@@ -33,6 +33,25 @@ class SnapshotVariantTests(unittest.TestCase):
         self.assertIn('SMO IE3 cylinders', variant)
         self.assertNotIn(TANK_POPUP_INCLUDE, variant)
 
+    def test_bootstrap_and_current_connection_are_supported(self):
+        page = PAGE.replace("'/dbutils.php'", "'/bs/bs_utils.php'").replace(
+            "db_connect_ro('hats');",
+            "db_connect(__DIR__ . '/lib/dbconfig_ro.php');")
+        page = page.replace('db_connect(', "$FC_INSTRUMENTS = [];\ndb_connect(")
+        variant = build_variant(page.replace('__HELPERS__', TANK_POPUP_INCLUDE),
+                                'SMO', HELPERS)
+        self.assert_public_variant(variant)
+        self.assertNotIn('db_connect(', variant)
+        self.assertLess(variant.index('$FC_INSTRUMENTS = [];'),
+                        variant.index('$FC_INSTRUMENTS = array_values'))
+
+    def test_missing_or_duplicate_connections_fail(self):
+        for connection in ('', "db_connect_ro('hats');\ndb_connect_ro('hats');",
+                           "db_connect_ro('hats');\ndb_connect(__DIR__ . '/lib/dbconfig_ro.php');"):
+            with self.subTest(connection=connection):
+                with self.assertRaisesRegex(RuntimeError, 'expected one supported database connection'):
+                    build_variant(PAGE.replace("db_connect_ro('hats');", connection), 'SMO')
+
     def test_shared_helper_is_inlined_and_fill_notes_are_removed(self):
         variant = build_variant(PAGE.replace('__HELPERS__', TANK_POPUP_INCLUDE),
                                 'SMO', HELPERS)

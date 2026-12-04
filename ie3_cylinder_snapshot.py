@@ -113,10 +113,17 @@ def build_variant(src: str, site: str, tank_popup: str | None = None) -> str:
             raise RuntimeError(f'page layout changed; cannot find: {old[:70]!r}')
         src = src.replace(old, new)
 
-    sub("db_connect_ro('hats');", "require __DIR__ . '/replay_db.php';")
-    sub("require_once(WWW_ROOT . UTILS_ROOT_RELPATH . '/dbutils.php');",
+    # dbutils can be loaded directly or through Bootstrap. Replace the explicit
+    # connection after instrument configuration, supporting both dashboard versions.
+    connections = ("db_connect_ro('hats');",
+                   "db_connect(__DIR__ . '/lib/dbconfig_ro.php');")
+    count = sum(src.count(connection) for connection in connections)
+    if count != 1:
+        raise RuntimeError(f'page layout changed; expected one supported database connection, found {count}')
+    connection = next(connection for connection in connections if connection in src)
+    sub(connection,
         f"$FC_INSTRUMENTS = array_values(array_filter($FC_INSTRUMENTS, fn($i) => $i['site'] === '{site}'));\n"
-        "require_once(WWW_ROOT . UTILS_ROOT_RELPATH . '/dbutils.php');")
+        "require __DIR__ . '/replay_db.php';")
     # The dashboard now shares its tank helpers with other omi pages. Inline
     # them so the temporary page can render without a relative include, and
     # apply the same public-copy filtering to their tooltip and popup data.
