@@ -57,6 +57,15 @@ class SnapshotVariantTests(unittest.TestCase):
                                 'SMO', HELPERS)
         self.assert_public_variant(variant)
 
+    def test_bootstrap_loaded_dbutils_is_supported(self):
+        page = PAGE.replace("'/dbutils.php'", "'/bs/bs_utils.php'")
+        variant = build_variant(page.replace('__HELPERS__', TANK_POPUP_INCLUDE),
+                                'SMO', HELPERS)
+        self.assert_public_variant(variant)
+        self.assertIn("'/bs/bs_utils.php'", variant)
+        self.assertLess(variant.index("'site'] === 'SMO'"),
+                        variant.index("require __DIR__ . '/replay_db.php';"))
+
     def test_legacy_inline_helpers_remain_supported(self):
         variant = build_variant(PAGE.replace('__HELPERS__', HELPERS[5:]), 'SMO')
         self.assert_public_variant(variant)
