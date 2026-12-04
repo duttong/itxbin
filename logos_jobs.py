@@ -11,7 +11,8 @@ A job runs the instrument's own ingest script, the one cron runs daily, with a r
   fetch    <inst>_ingest.py                                   the daily run, now
   reload   <inst>_ingest.py --steps [update,]load,batch -s START [-e END]   (FE3 adds export, IE3 eng
            and methods; update = gcupdate + gccalc first, when the job asks for it)
-  recalc   <inst>_ingest.py --steps batch -s START [-e END]
+  recalc   <inst>_ingest.py --steps batch -s START [-e END]   (not PRS: its mole fractions come from the
+           legacy processing chain, so a PRS job only exports from GCwerks and loads the hats tables)
   means    insitu_monthly_means_batch.py <ie3 | cats SITE> [-p PNUM] -i   (IE3 and CATS: the whole
            history of one analyte, or of all of them, from the Data page's Update monthly means)
 
@@ -42,11 +43,18 @@ TABLE = "hats.ng_ingest_jobs"
 LOG_CAP = 60_000          # bytes of log kept in the row (the tail)
 LOG_FLUSH_S = 3.0         # how often streaming output is written to the row
 
-# The page's instrument ids. steps: what a reload runs (update is added in front when asked).
+# The page's instrument ids. reload: the steps a reload runs (update is added in front when asked); fetch: what the
+# daily run does, in words for the page; actions: the job kinds offered (default: fetch, reload, recalc); open_end: a range
+# runs from its start month to the newest data whatever its end.
 INSTS = {
     "m4":      dict(inst_num=192, script="m4_ingest.py",  args=[],                reload=["load", "batch"]),
     "fe3":     dict(inst_num=193, script="fe3_ingest.py", args=[],                reload=["export", "load", "batch"]),
     "ie3-smo": dict(inst_num=236, script="ie3_ingest.py", args=["--site", "smo"], reload=["load", "eng", "methods", "batch"]),
+    # PRS (PR1 + PR2): Perseus_Scripts' export and loader into hats.analysis / raw_data / ancillary_data / flags_internal.
+    # inst_num is PR1's, the system's analyte-list instrument; the loader picks 58 or 238 per analysis by date.
+    "pr1":     dict(inst_num=58,  script="prs_ingest.py", args=[],                reload=["export", "load"],
+                    fetch="export from GCwerks and load into the hats tables, from the start of last month",
+                    actions=("fetch", "reload"), open_end=True),     # its export and loader take a start month only
 }
 # The in situ instruments whose monthly means (hats.ng_insitu_monthly_means) a 'means' job refreshes, by the page's
 # instrument id (logos_data_service PAGE_INSTS): inst_num and the insitu_monthly_means_batch.py arguments.
@@ -115,6 +123,9 @@ def plan(job):
     cfg = INSTS.get(job.get("inst"))
     if cfg is None:
         raise ValueError(f"unknown instrument {job.get('inst')!r}; jobs run for {', '.join(INSTS)}")
+    if action not in cfg.get("actions", ("fetch", "reload", "recalc")):
+        raise ValueError(f"{job['inst']} has no {action} jobs"
+                         + ("; its mole fractions come from its legacy processing chain" if action == "recalc" else ""))
     argv = [sys.executable, str(BIN_DIR / cfg["script"]), *cfg["args"]]
     if action == "fetch":
         return argv, "the daily ingest"

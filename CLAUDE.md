@@ -30,7 +30,18 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   instrument at a time, streaming the output into the row's `log`.
 - A job is the instrument's own ingest script: `fetch` = the daily run; `reload` = `--steps
   [update,]load,batch -s .. -e ..` (FE3 adds `export`, IE3 `eng,methods`); `recalc` = `--steps batch`.
-  `logos_jobs.INSTS` lists the instruments (M4, FE3, IE3-SMO) and is read by the service too.
+  `logos_jobs.INSTS` lists the instruments (M4, FE3, IE3-SMO, PRS) and is read by the service too.
+- PRS (page id `pr1`, the lds/logos_integ id; Perseus PR1 58 + PR2 238) is in the Data view **read only**, as the
+  desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
+  (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from
+  `prs_data_view` (the legacy chain, not `prs_analysis`/`prs_mole_fractions`), the run type picking the plot groups
+  shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes/chrom are refused.
+  No Timeseries view yet (`LD_TS_SKIP` on the page). Its Load jobs run `prs_ingest.py` (`fetch` = export + load from
+  last month; `reload` = `--steps [update,]export,load -s ..`; no `recalc`, `INSTS['pr1']['actions']`), which wraps
+  the Perseus_Scripts repo deployed as `itxbin/Perseus_Scripts/` (`pr1_export.py YYMM`, `pr1_gcwerks2db.py YYMM` into
+  `hats.analysis`/`raw_data`/`ancillary_data`/`flags_internal`) under lock `pr1`. Both tools take a start month only,
+  so a range's end is not used. If `ng_ingest_jobs.inst` is an ENUM it needs `'pr1'`: jobqueue reads the row back and
+  says so.
 - `means` jobs (IE3 and the CATS sites, `logos_jobs.MEANS_INSTS`) run `insitu_monthly_means_batch.py
   <ie3 | cats SITE> [-p PNUM] -i`, queued by the Data view's Multi-Tag panel ("Monthly means": this
   analyte or all). They need `ng_ingest_jobs.parameter_num` (NULL = every analyte); only means jobs

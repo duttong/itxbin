@@ -39,3 +39,26 @@ class MeansJobPlanTest(TestCase):
     def test_other_actions_unchanged(self):
         argv, _ = logos_jobs.plan({'inst': 'fe3', 'action': 'recalc', 'start_time': '2026-10-01'})
         self.assertEqual(argv[2:], ['--steps', 'batch', '-s', '2026-10-01 00:00:00'])
+
+
+class PRSJobPlanTest(TestCase):
+    """PRS (page id pr1): prs_ingest.py exports from GCwerks and loads the legacy hats tables; no recalc."""
+
+    def test_fetch_is_the_daily_ingest(self):
+        argv, _ = logos_jobs.plan({'inst': 'pr1', 'action': 'fetch'})
+        self.assertTrue(argv[1].endswith('prs_ingest.py'))
+        self.assertEqual(argv[2:], [])
+
+    def test_reload_exports_and_loads(self):
+        argv, _ = logos_jobs.plan({'inst': 'pr1', 'action': 'reload', 'start_time': '2026-10-01',
+                                   'end_time': '2026-10-31 23:59:59', 'update_gcwerks': 1})
+        self.assertEqual(argv[2:], ['--steps', 'update,export,load', '-s', '2026-10-01 00:00:00',
+                                    '-e', '2026-10-31 23:59:59'])
+
+    def test_no_recalc(self):
+        with self.assertRaisesRegex(ValueError, 'no recalc'):
+            logos_jobs.plan({'inst': 'pr1', 'action': 'recalc', 'start_time': '2026-10-01'})
+
+    def test_steps_are_prs_ingest_steps(self):
+        import prs_ingest
+        self.assertTrue(set(logos_jobs.INSTS['pr1']['reload']) <= set(prs_ingest.STEPS))
