@@ -25,6 +25,9 @@ logos_data_service.py calls the op_* functions here:
 
 Tagging from the time series only writes tags, as on the desktop: mole
 fractions and means follow at the next batch run.
+
+BLD1 (bld1_timeseries) and PRS (prs_timeseries, read only) have their own
+datasets, built here: the desktop has no PRS Timeseries tab.
 """
 
 import base64
@@ -270,6 +273,9 @@ def means(inst, analyte, start, end, ts=None):
     if inst.inst_num == BLD1_INST_NUM:       # BLD1: the surface means are fECD's (FE3 + OTTO) for the same compound
         fe3, name = surface_for(analyte)
         return means(fe3, name, start, end)
+    if inst.inst_id == PRS_INST_ID:          # PRS: binned from its own sample rows
+        tenday, monthly = prs_means(prs_samples(inst, analyte, start, end))
+        return {k: v for k, v in {'tenday': tenday, 'monthly': monthly}.items() if v}
     ts = ts or HeadlessTimeseries(inst, analyte, start, end)
     tenday, monthly = flask_means(ts, analyte)
     otto10, ottomon = otto_means(ts, analyte)
@@ -292,6 +298,8 @@ def timeseries(inst, analyte, start, end, with_means=True):
     The page filters by site and by flag, so those toggles need no new request."""
     if inst.inst_num == BLD1_INST_NUM:
         return bld1_timeseries(inst, analyte, start, end, with_means)
+    if inst.inst_id == PRS_INST_ID:
+        return prs_timeseries(inst, analyte, start, end)
     ts = HeadlessTimeseries(inst, analyte, start, end)
     if analyte not in ts.analytes and ts._resolve_pnum(analyte) is None:
         raise ValueError(f'unknown analyte {analyte!r}')
@@ -435,6 +443,81 @@ def bld1_sites():
     """The site buttons for BLD1: FE3's (fECD surface) sites, with their latitudes."""
     ts = HeadlessTimeseries(_fe3_instrument())
     return ts.sites_by_lat, ts.site_lat_map
+
+
+# ── PRS (Perseus PR1 + PR2): the legacy prs_data_view chain, read only ──
+# The desktop has no PRS Timeseries tab, so this is the web's own, as the Data view reads PRS: prs_data_view (PR1 58 and
+# PR2 238 together), rejected = rejected_other_than_preliminary (tag 318, "preliminary", is a release marker that covers
+# much good data, so it does not hide points).  Flask and PFP samples only; PFPs at MLO/MKO are their PFP pseudo-sites,
+# as query_flask_data() does.  Flask and pair means come from TimeseriesWidget.build_datasets(); the 10-day and monthly
+# means average each sampling event first, as logos_compare's PRS monthly means (query_pr1_monthly_mean_data) do.
+# Nothing here writes: PRS is read only on the page (no Multi-Tag), and a point opens its analysis month in the Data view.
+PRS_INST_ID = 'prs'
+PRS_INST_NUMS = (58, 238)
+
+
+def prs_samples(inst, analyte, start, end):
+    """Every PRS flask and PFP injection with a mole fraction, sampled in [start, end] (years)."""
+    pnum = (inst.analytes or {}).get(analyte)
+    if pnum is None:
+        raise ValueError(f'unknown analyte {analyte!r}')
+    rows = inst.doquery(f"""
+        SELECT v.analysis_num, v.analysis_datetime, v.sample_datetime, v.inst_id, v.sample_id, v.pair_id_num,
+               v.event_num, UPPER(v.site) AS site, v.sample_type, v.value,
+               v.rejected_other_than_preliminary AS rejected
+        FROM hats.prs_data_view v
+        WHERE v.inst_num IN ({",".join(map(str, PRS_INST_NUMS))}) AND v.parameter_num = %s
+          AND v.sample_type IN ('HATS', 'PFP') AND v.site_num > 0
+          AND v.sample_datetime IS NOT NULL AND v.value > -99
+          AND {lts.not_test_pair('v.pair_id_num')}
+          AND YEAR(v.sample_datetime) BETWEEN %s AND %s
+        ORDER BY v.sample_datetime, v.analysis_datetime""", [int(pnum), int(start), int(end)]) or []
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df['sample_datetime'] = pd.to_datetime(df['sample_datetime'])
+    df['analysis_datetime'] = pd.to_datetime(df['analysis_datetime'])
+    df['mole_fraction'] = pd.to_numeric(df.pop('value'), errors='coerce')
+    df['rejected'] = pd.to_numeric(df['rejected'], errors='coerce').fillna(0).astype(int)
+    df['pair_id_num'] = pd.to_numeric(df['pair_id_num'], errors='coerce').fillna(0).astype(int)
+    df['event_num'] = pd.to_numeric(df['event_num'], errors='coerce').fillna(0).astype(int)
+    df['run_type_num'] = np.where(df['sample_type'] == 'PFP', 5, 1)        # Perseus_Instrument.SAMPLE_TYPE_NUM
+    for pfp_site, base in lts.PFP_SITES.items():
+        df.loc[(df['site'] == base) & (df['run_type_num'] == 5), 'site'] = pfp_site
+    return df
+
+
+def prs_means(df):
+    """10-day and monthly means of the unrejected PRS samples: each event (site, sample time, event) averaged first."""
+    if df is None or df.empty:
+        return None, None
+    clean = df[(df['rejected'] == 0) & df['mole_fraction'].notna()]
+    if clean.empty:
+        return None, None
+    ev = clean.groupby(['site', 'sample_datetime', 'event_num'], as_index=False)['mole_fraction'].mean()
+    return _bins(ev, 'sample_datetime', 'mole_fraction')
+
+
+def prs_timeseries(inst, analyte, start, end):
+    """The PRS Timeseries: its samples ('samples', with the instrument, PR1 or PR2, of each), flask and pair means, and
+    the 10-day and monthly means (read with the samples: they cost nothing more)."""
+    df = prs_samples(inst, analyte, start, end)
+    out = {'analyte': analyte, 'start': int(start), 'end': int(end), 'means': True, 'sets': {}}
+    if df.empty:
+        return out
+    sets = {'samples': {
+        't': _ts(df['sample_datetime']), 'y': _num(df['mole_fraction']), 'site': _strs(df['site']),
+        'rej': _ints(df['rejected']), 'run': [t.strftime('%Y-%m') for t in df['analysis_datetime']],
+        'at': _ts(df['analysis_datetime']), 'rt': _ints(df['run_type_num']), 'sid': _strs(df['sample_id']),
+        'pair': _ints(df['pair_id_num']), 'inst': _strs(df['inst_id']),
+    }}
+    # build_datasets() needs only the instrument number of its widget (M4's two-flask rule)
+    ds = lts.TimeseriesWidget.build_datasets(types.SimpleNamespace(instrument=inst), df, show_flagged=True)
+    sets['flask'] = _means(ds.get('Flask mean'), 'sample_datetime', 'mean', 'std', {'sid': 'sample_id'})
+    sets['pair'] = _means(ds.get('Pair mean'), 'sample_datetime', 'mean', 'std', {'pair': 'pair_id_num'})
+    sets['tenday'], sets['monthly'] = prs_means(df)
+    out['sets'] = {k: v for k, v in sets.items() if v}
+    return out
 
 
 def relstd(inst, analyte, start, end):

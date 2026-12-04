@@ -36,8 +36,8 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from
   `prs_data_view` (the legacy chain, not `prs_analysis`/`prs_mole_fractions`), the run type picking the plot groups
   shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes/chrom are refused.
-  No Timeseries view yet (`LD_TS_SKIP` on the page). Its Load jobs run `prs_ingest.py` (`fetch` = export + load from
-  last month; `reload` = `--steps [update,]export,load -s .. -e ..`; no `recalc`, `INSTS['pr1']['actions']`), which
+  Its Timeseries view is read only too (see the Timeseries section). Its Load jobs run `prs_ingest.py` (`fetch` =
+  export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; no `recalc`, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
   `pr1`: `pr1_export.py` (gcexport from the start's month) and `pr1_gcwerks2db.py` (into `hats.analysis`/`raw_data`/
   `ancillary_data`/`flags_internal`, from the exact start), both with `-e END` when the end is in the past (needs
@@ -70,6 +70,12 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   drawn at the launch time (no altitudes stored). The site buttons are FE3's and choose fECD surface data for the same
   compound (`surface_for()`: FE3's preferred channel where it has two), NWR by default; only AirCore points are
   tagged from BLD1. Web only so far; runs with no launch record (2021-22 lab runs, Apr 2025, ...) are left out.
+- PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab), read only
+  (op tsinit `read_only`: no Multi-Tag; `relstd` false: no Relative Stddev). `prs_data_view` flask (HATS) and PFP rows,
+  PR1 + PR2, MLO/MKO PFPs as their `_PFP` pseudo-sites, test pairs left out; `rejected` = `rejected_other_than_preliminary`
+  as in the Data view (tag 318 hides nothing). Flask and pair means from `TimeseriesWidget.build_datasets()`; 10-day and
+  monthly means average each event first (as logos_compare's PRS monthly means) and come with the samples. A point opens
+  its analysis month in the Data view. `LD_TS_SKIP` on the page is empty now.
 
 ## Key instrument/parameter numbers
 

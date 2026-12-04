@@ -48,6 +48,7 @@ writes must require a role here too.
 
 PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS): a month at a time of the legacy prs_data_view data,
 with its hats.flags_internal tags; tagging, smoothing, saving, run notes and chromatograms are refused for it, Load jobs are not.
+Its Timeseries (prs_timeseries() in logos_timeseries_web.py) is read only too: no Multi-Tag and no Relative Stddev.
 
 tag, comment, save, copyall, runnotesave, jobqueue, jobcancel, tstag and tscomment change the database and need "role" rw or admin. They call the
 same instrument and tagging code as logos_data. The account running the
@@ -1863,6 +1864,9 @@ def op_tsinit(req):
     return {
         'aircore': aircore,
         'insitu': is_insitu(inst),
+        'read_only': is_read_only(inst),      # PRS: no Multi-Tag; a point opens its analysis month (months)
+        'months': by_month(inst),
+        'relstd': not is_insitu(inst) and not is_read_only(inst),      # the Relative Stddev figure reads the ng tables
         'analytes': list(ts.analytes),
         'pnums': {name: int(p) for name, p in ts.analytes.items()},
         'default_analyte': cfg.get(f'instrument.{inst.inst_id}', 'default_analyte', fallback=None),
@@ -1970,8 +1974,8 @@ def op_tscomment(req):
 def op_tsrelstd(req):
     """The Relative Stddev figure: flask means of flask runs, with their spread (flask instruments)."""
     inst = instrument_for(req['inst'])
-    if is_insitu(inst):
-        raise ValueError('the Relative Stddev figure is for flask instruments')
+    if is_insitu(inst) or is_read_only(inst):
+        raise ValueError('the Relative Stddev figure is for the M4, FE3 and BLD1 flask runs')
     start, end = int(req['start']), int(req['end'])
     if not 1970 <= start <= end <= 2100:
         raise ValueError('bad year range')
