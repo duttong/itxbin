@@ -1235,7 +1235,10 @@ class Perseus_Instrument(HATS_DB_Functions):
         simple_mask = df['sample_type'].isin(['std', 'blank', 'burn', 'test', 'cal', 'tank'])
         for st, grp_idx in df.loc[simple_mask].groupby('sample_type').groups.items():
             if df.loc[grp_idx, 'sample_id'].nunique() == 1:
-                df.loc[grp_idx, 'port_label'] = f"{st} {df.loc[grp_idx, 'sample_id'].iat[0]}"
+                sid = str(df.loc[grp_idx, 'sample_id'].iat[0]).strip()
+                # blanks are stored with sample_id 'blank': no "blank blank"
+                if sid and sid.lower() not in (st.lower(), 'none', 'nan'):
+                    df.loc[grp_idx, 'port_label'] = f"{st} {sid}"
 
         # HATS/PFP/CCGG samples share one port_idx per category (see below) --
         # a generic group label here; per-flask site/sample/pair detail is
