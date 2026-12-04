@@ -62,3 +62,30 @@ class PRSJobPlanTest(TestCase):
     def test_steps_are_prs_ingest_steps(self):
         import prs_ingest
         self.assertTrue(set(logos_jobs.INSTS['pr1']['reload']) <= set(prs_ingest.STEPS))
+
+
+class PRSIngestCommandsTest(TestCase):
+    """prs_ingest.py hands its range to the Perseus_Scripts export and loader."""
+
+    def setUp(self):
+        from unittest import mock
+        import prs_ingest
+        self.p = prs_ingest
+        patch = mock.patch.object(prs_ingest, 'prs_script', lambda name: ['python', name])      # no Perseus_Scripts here
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def args(self, start, end):
+        import pandas as pd
+        return {step: argv[2:] for step, argv in self.p.commands({'export', 'load'}, pd.Timestamp(start),
+                                                                  pd.Timestamp(end) if end else None, '2610')}
+
+    def test_bounded_range(self):
+        self.assertEqual(self.args('2026-10-01', '2026-10-31 23:59:59'),
+                         {'export': ['2610', '-e', '2026-10-31 23:59:59'], 'load': ['2610', '-e', '2026-10-31 23:59:59']})
+
+    def test_open_end_month_start_is_yymm(self):
+        self.assertEqual(self.args('2026-11-01', None), {'export': ['2611'], 'load': ['2611']})
+
+    def test_exact_start(self):
+        self.assertEqual(self.args('2026-10-15 06:00', None)['load'], ['2026-10-15 06:00:00'])

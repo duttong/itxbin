@@ -11,12 +11,13 @@ hats.ancillary_data and hats.flags_internal. Nothing new is written. PRS mole fr
 (hats.mole_fractions) come from the legacy processing chain, so there is no batch step.
 
   update   gcupdate from the range's month + gccalc on the Perseus GCwerks folder (off by default)
-  export   pr1_export.py YYMM: gcexport of every analyte to /hats/gc/pr1/results/data_<analyte>.csv
-  load     pr1_gcwerks2db.py YYMM: those files into the hats tables (upserts)
+  export   pr1_export.py YYMM [-e END]: gcexport of every analyte to /hats/gc/pr1/results/data_<analyte>.csv,
+           from the start's month (to END with gcexport -maxdate)
+  load     pr1_gcwerks2db.py START [-e END]: those files into the hats tables (upserts), the exact range
 
-Both PRS tools take a start month only and work to the newest data, so a range's end (-e) is not
-passed on: the load upserts every row from the start month on, which only rewrites rows with the
-values GCwerks has now. The run holds logos_lock 'pr1' (the Load page's id for PRS).
+An end in the past is passed on (-e, inclusive); a range ending now runs to the newest data, as the daily
+run does, so the loader still drops a trailing unfinished chromatogram. An end, or a start that is not a
+month's first second, needs Perseus_Scripts from 2026-12 (-e, and starts other than YYMM). The run holds logos_lock 'pr1' (the Load page's id for PRS).
 """
 
 import argparse
@@ -47,17 +48,20 @@ def prs_script(name):
     return [sys.executable, str(path)]
 
 
-def commands(steps, yymm, update_yymm):
-    """The (step, argv) list for the steps asked, in run order.  yymm: where the export and load start;
-    update_yymm: where gcupdate starts (last month, or the range's month when that is earlier)."""
+def commands(steps, start, end, update_yymm):
+    """The (step, argv) list for the steps asked, in run order.  start, end: the range (Timestamps; end None
+    = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier)."""
+    until = ["-e", logos_dates.sql(end)] if end is not None else []
     cmds = []
     if "update" in steps:
         cmds += [("update", [f"{GCWERKS}/gcupdate", "-gcdir", GC_DIR, update_yymm]),
                  ("update", [f"{GCWERKS}/gccalc", "-gcdir", GC_DIR])]
     if "export" in steps:
-        cmds.append(("export", prs_script("pr1_export.py") + [yymm]))
+        cmds.append(("export", prs_script("pr1_export.py") + [logos_dates.yymm(start)] + until))
     if "load" in steps:
-        cmds.append(("load", prs_script("pr1_gcwerks2db.py") + [yymm]))
+        # A month's start goes as YYMM, which every pr1_gcwerks2db.py takes (the daily run's start of last month)
+        first = logos_dates.yymm(start) if start == start.normalize() and start.day == 1 else logos_dates.sql(start)
+        cmds.append(("load", prs_script("pr1_gcwerks2db.py") + [first] + until))
     return cmds
 
 
@@ -72,13 +76,11 @@ def main():
     except ValueError as e:
         parser.error(str(e))
     start = start if start is not None else logos_dates.parse_start(PRS_START)
-    yymm = logos_dates.yymm(start)
-    print(f"PRS ingest: steps {','.join(s for s in STEPS if s in steps)}; from {yymm} "
-          f"(range {start} to {end})", flush=True)
-    if end < logos_dates.now_utc() - pd.Timedelta(days=1):
-        print(f"note: the PRS export and loader work from {yymm} to the newest data; the end {end} is not passed on",
-              flush=True)
-    cmds = commands(steps, yymm, ingest_common.gcupdate_yymm(GC_DIR, start, False))
+    # An end at (or within a minute of) now means the newest data: no -e, so a chromatogram still running is left out
+    end = end if end < logos_dates.now_utc() - pd.Timedelta(minutes=1) else None
+    print(f"PRS ingest: steps {','.join(s for s in STEPS if s in steps)}; "
+          f"range {start} to {end if end is not None else 'the newest data'}", flush=True)
+    cmds = commands(steps, start, end, ingest_common.gcupdate_yymm(GC_DIR, start, False))
     lock = logos_lock.acquire(LOCK)      # held until exit
     for _step, cmd in cmds:
         print("Running: " + " ".join(cmd), flush=True)
