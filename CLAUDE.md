@@ -35,12 +35,18 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
   (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from
   `prs_data_view` (the legacy chain, not `prs_analysis`/`prs_mole_fractions`), the run type picking the plot groups
-  shown. Tags are read from `hats.flags_internal` for the Point box; tag/comment/save/smooth/run notes are refused.
+  shown. Tags are read from `hats.flags_internal` for the Point box; smooth/save/run notes are refused.
   Chrom View works as M4's (`MS_INSTS`: GC/MS, channel 0, the quantitation ion, GCwerks' stored integration), from the
   Perseus-1 GCwerks folder PR1 and PR2 share (`CHROM_DIRS`: /nfs/hats/Perseus-1 on omi), not `Perseus_Instrument.gc_dir`.
   Web only: the desktop's Chrom View still fails for PRS (no channel; it reads `gc_dir`).
-  Its Timeseries view is read only too (see the Timeseries section). Its Load jobs run `prs_ingest.py` (`fetch` =
-  export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; no `recalc`, `INSTS['pr1']['actions']`), which
+  Its Timeseries view is read only too (see the Timeseries section).
+  **Being built (2026-12, PRS still on DataQC):** for the logins in `PRS_TAGGERS` (logos_data_service.py; Geoff only) the
+  Data view tags PRS (`tag`/`comment`/`copyall` -> Perseus_Scripts `prs_tags.py`, DataQC's rules on `hats.flags_internal`,
+  live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
+  and queues `recalc` jobs (`prs_ingest.py --steps recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Op init sends
+  `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
+  Its Load jobs run `prs_ingest.py` (`fetch` =
+  export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` for PRS_TAGGERS only, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
   `pr1`: `pr1_export.py` (gcexport from the start's month) and `pr1_gcwerks2db.py` (into `hats.analysis`/`raw_data`/
   `ancillary_data`/`flags_internal`, from the exact start), both with `-e END` when the end is in the past (needs

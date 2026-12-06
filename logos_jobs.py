@@ -11,8 +11,8 @@ A job runs the instrument's own ingest script, the one cron runs daily, with a r
   fetch    <inst>_ingest.py                                   the daily run, now
   reload   <inst>_ingest.py --steps [update,]load,batch -s START [-e END]   (FE3 adds export, IE3 eng
            and methods; update = gcupdate + gccalc first, when the job asks for it)
-  recalc   <inst>_ingest.py --steps batch -s START [-e END]   (not PRS: its mole fractions come from the
-           legacy processing chain, so a PRS job only exports from GCwerks and loads the hats tables)
+  recalc   <inst>_ingest.py --steps batch -s START [-e END]   (PRS: prs_ingest.py --steps recalc [-p PNUM], DataQC's
+           Recalc in Python; queued only by the service's PRS_TAGGERS while PRS still runs on DataQC)
   means    insitu_monthly_means_batch.py <ie3 | cats SITE> [-p PNUM] -i   (IE3 and CATS: the whole
            history of one analyte, or of all of them, from the Data page's Update monthly means)
 
@@ -54,7 +54,7 @@ INSTS = {
     # inst_num is PR1's, the system's analyte-list instrument; the loader picks 58 or 238 per analysis by date.
     "pr1":     dict(inst_num=58,  script="prs_ingest.py", args=[],                reload=["export", "load"],
                     fetch="export from GCwerks and load into the hats tables, from the start of last month",
-                    actions=("fetch", "reload")),
+                    actions=("fetch", "reload", "recalc"), recalc=["recalc"]),
 }
 # The in situ instruments whose monthly means (hats.ng_insitu_monthly_means) a 'means' job refreshes, by the page's
 # instrument id (logos_data_service PAGE_INSTS): inst_num and the insitu_monthly_means_batch.py arguments.
@@ -124,8 +124,7 @@ def plan(job):
     if cfg is None:
         raise ValueError(f"unknown instrument {job.get('inst')!r}; jobs run for {', '.join(INSTS)}")
     if action not in cfg.get("actions", ("fetch", "reload", "recalc")):
-        raise ValueError(f"{job['inst']} has no {action} jobs"
-                         + ("; its mole fractions come from its legacy processing chain" if action == "recalc" else ""))
+        raise ValueError(f"{job['inst']} has no {action} jobs")
     argv = [sys.executable, str(BIN_DIR / cfg["script"]), *cfg["args"]]
     if action == "fetch":
         return argv, "the daily ingest"
@@ -138,13 +137,16 @@ def plan(job):
     if end is not None and end < start:
         raise ValueError(f"end {end} is before start {start}")
     if action == "recalc":
-        steps = ["batch"]
+        steps = cfg.get("recalc", ["batch"])
     else:
         steps = (["update"] if int(job.get("update_gcwerks") or 0) else []) + cfg["reload"]
     argv += ["--steps", ",".join(steps), "-s", f"{start:%Y-%m-%d %H:%M:%S}"]
     if end is not None and end < now:
         argv += ["-e", f"{end:%Y-%m-%d %H:%M:%S}"]
-    return argv, f"{action} {start:%Y-%m-%d %H:%M} to {f'{end:%Y-%m-%d %H:%M}' if end is not None and end < now else 'now'}"
+    pnum = job.get("parameter_num")
+    if action == "recalc" and "recalc" in steps and pnum not in (None, "", 0):
+        argv += ["-p", str(int(pnum))]
+    return argv, f"{action}{f' parameter {int(pnum)}' if action == 'recalc' and 'recalc' in steps and pnum not in (None, '', 0) else ''} {start:%Y-%m-%d %H:%M} to {f'{end:%Y-%m-%d %H:%M}' if end is not None and end < now else 'now'}"
 
 
 def plan_means(job):

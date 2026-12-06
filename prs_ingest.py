@@ -4,16 +4,20 @@
     prs_ingest.py                    # the default window: from the start of last month to now
     prs_ingest.py -s 2603            # from March 2026
     prs_ingest.py --steps update,export,load -s 2610
+    prs_ingest.py --steps recalc -s 2611 -e 2611 [-p 29]
 
 The steps run the Perseus_Scripts tools (github duttong/Perseus_Scripts, deployed next to this script
 as Perseus_Scripts/), which write the legacy PRS tables only: hats.analysis, hats.raw_data,
 hats.ancillary_data and hats.flags_internal. Nothing new is written. PRS mole fractions
-(hats.mole_fractions) come from the legacy processing chain, so there is no batch step.
+(hats.mole_fractions) come from the legacy processing chain (DataQC's daily recalc), so the daily set has no
+recalc step.
 
   update   gcupdate from the range's month + gccalc on the Perseus GCwerks folder (off by default)
   export   pr1_export.py YYMM [-e END]: gcexport of every analyte to /hats/gc/pr1/results/data_<analyte>.csv,
            from the start's month (to END with gcexport -maxdate)
   load     pr1_gcwerks2db.py START [-e END]: those files into the hats tables (upserts), the exact range
+  recalc   prs_recalc.py -s START [-e END] [-p PNUM] -i: DataQC's Recalc in Python (Lowess of the standards into
+           hats.interp_std_response, then prs_calc_mole_fractions); not in the daily set (PRS still runs on DataQC)
 
 An end in the past is passed on (-e, inclusive); a range ending now runs to the newest data, as the daily
 run does, so the loader still drops a trailing unfinished chromatogram. An end, or a start that is not a
@@ -32,7 +36,7 @@ import logos_dates
 import logos_lock
 
 
-STEPS = ("update", "export", "load")
+STEPS = ("update", "export", "load", "recalc")
 DAILY = ("export", "load")
 GC_DIR = "/data/Perseus-1"          # the Perseus GCwerks folder on catsdata (pr1_export.PRS_base.gcwerks_dir)
 GCWERKS = "/hats/gc/gcwerks-3/bin"
@@ -48,7 +52,7 @@ def prs_script(name):
     return [sys.executable, str(path)]
 
 
-def commands(steps, start, end, update_yymm):
+def commands(steps, start, end, update_yymm, pnum=None):
     """The (step, argv) list for the steps asked, in run order.  start, end: the range (Timestamps; end None
     = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier)."""
     until = ["-e", logos_dates.sql(end)] if end is not None else []
@@ -62,6 +66,10 @@ def commands(steps, start, end, update_yymm):
         # A month's start goes as YYMM, which every pr1_gcwerks2db.py takes (the daily run's start of last month)
         first = logos_dates.yymm(start) if start == start.normalize() and start.day == 1 else logos_dates.sql(start)
         cmds.append(("load", prs_script("pr1_gcwerks2db.py") + [first] + until))
+    if "recalc" in steps:
+        # this run holds the 'pr1' lock already
+        cmds.append(("recalc", prs_script("prs_recalc.py") + ["-s", logos_dates.sql(start)] + until
+                     + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
     return cmds
 
 
@@ -69,6 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     logos_dates.add_range_args(parser)
     ingest_common.add_steps_arg(parser, STEPS, DAILY)
+    parser.add_argument("-p", "--pnum", type=int, help="recalc step: one parameter_num (default all)")
     args = parser.parse_args()
     try:
         start, end = logos_dates.resolve(args, inst_start=PRS_START)
@@ -80,7 +89,7 @@ def main():
     end = end if end < logos_dates.now_utc() - pd.Timedelta(minutes=1) else None
     print(f"PRS ingest: steps {','.join(s for s in STEPS if s in steps)}; "
           f"range {start} to {end if end is not None else 'the newest data'}", flush=True)
-    cmds = commands(steps, start, end, ingest_common.gcupdate_yymm(GC_DIR, start, False))
+    cmds = commands(steps, start, end, ingest_common.gcupdate_yymm(GC_DIR, start, False), args.pnum)
     lock = logos_lock.acquire(LOCK)      # held until exit
     for _step, cmd in cmds:
         print("Running: " + " ".join(cmd), flush=True)
