@@ -849,7 +849,34 @@ def op_calcurves(req):
 def _view(inst, df, detrend=False, **more):
     if df is None:
         return {'points': None, **more}
-    return {'points': points_json(inst, df, detrend), 'tags': tags_for(inst, df), **more}
+    out = {'points': points_json(inst, df, detrend), 'tags': tags_for(inst, df), **more}
+    if inst.inst_id == 'prs':
+        out['segments'] = prs_segments(inst, df)
+    return out
+
+
+def prs_segments(inst, df):
+    """PRS: where this compound's sensitivity segments start (its S tags), per instrument, from the one already open at
+    the start of the load to the last inside it: [{t, flag, inst, anum, before}], before = opened before the load."""
+    if df.empty or not {'parameter_num', 'inst_num', 'analysis_datetime'} <= set(df.columns):
+        return []
+    pnum = int(df['parameter_num'].iloc[0])
+    t = pd.to_datetime(df['analysis_datetime'], errors='coerce')
+    out = []
+    for inst_num in sorted({int(n) for n in pd.to_numeric(df['inst_num'], errors='coerce').dropna()}):
+        mine = pd.to_numeric(df['inst_num'], errors='coerce') == inst_num
+        start, end = str(t[mine].min()), str(t[mine].max())
+        base = ('SELECT a.num anum, a.analysis_datetime t, td.flag FROM hats.flags_internal fi '
+                'JOIN ccgg.tag_dictionary td ON td.num = fi.tag_num JOIN hats.analysis a ON a.num = fi.analysis_num '
+                'WHERE td.hats_interpolation = 1 AND fi.parameter_num = %s AND a.inst_num = %s ')
+        prior = inst.doquery(base + 'AND a.analysis_datetime < %s ORDER BY a.analysis_datetime DESC LIMIT 1',
+                             [pnum, inst_num, start]) or []
+        inside = inst.doquery(base + 'AND a.analysis_datetime BETWEEN %s AND %s ORDER BY a.analysis_datetime',
+                              [pnum, inst_num, start, end]) or []
+        for r, before in [(r, True) for r in prior] + [(r, False) for r in inside]:
+            out.append({'t': pd.Timestamp(r['t']).strftime('%Y-%m-%d %H:%M:%S'), 'flag': r['flag'], 'inst': inst_num,
+                        'anum': int(r['anum']), 'before': before})
+    return out
 
 
 def op_tag(req):
@@ -1181,6 +1208,30 @@ def op_prsrecalc(req):
     return out
 
 
+def op_prssegment(req):
+    """PRS: start a new sensitivity segment at the selected point(s) on every compound they measured, as PRS does at an
+    instrument event: mode 'usual' = each compound's usual span (prs_tags.usual_spans: its most used S1-S5 over the
+    past year), or an S flag ('S0' for a break) on all.  Written at once; the mole fractions follow a recalc of every
+    compound (the Load page job)."""
+    import prs_tags
+    inst = instrument_for(req['inst'])
+    if inst.inst_id != 'prs':
+        raise ValueError('New segment is for PRS')
+    _may_write(req, prs_tags=True)
+    inst, df = _load(req)
+    if df is None:
+        raise ValueError('no data in that month')
+    nums = _prs_points(df, req.get('mf_nums'))
+    mode = str(req.get('mode') or 'usual')
+    groups = prs_tags.new_segment(inst.db, nums, None if mode == 'usual' else mode)
+    total = sum(len(v) for v in groups.values())
+    _audit(req, f'prs new segment mode={mode} analyses={nums} ' + ' '.join(f'{f}:{len(v)}' for f, v in sorted(groups.items())))
+    out = _prs_reply(inst, req, True)
+    out['note'] = (f'New segment on {total} compounds: ' + ', '.join(f'{f} on {len(v)}' for f, v in sorted(groups.items()))
+                   + '. Queue every compound to recalculate them.')
+    return out
+
+
 def prs_op_copyall(req):
     """Copy this session's tag changes (and the selected points' hand tags) to every PRS compound of the same analyses,
     as DataQC's tagger with every species ticked."""
@@ -1190,7 +1241,10 @@ def prs_op_copyall(req):
     if df is None:
         raise ValueError('no data in that month')
     in_month = {int(a) for a in pd.to_numeric(df['analysis_num'], errors='coerce').dropna()}
-    hand = {t['tag_num'] for t in prs_tags.tag_list(inst.db)}
+    tags = prs_tags.tag_list(inst.db)
+    hand = {t['tag_num'] for t in tags}
+    # S tags are left out: each compound keeps its own span (New segment, all compounds, sets them on every compound)
+    interp = {t['tag_num'] for t in tags if t['interpolation']}
     pnums = sorted({int(p) for p in inst.analytes.values()})
     comment = str(req.get('comment') or '').strip() or None
 
@@ -1202,6 +1256,8 @@ def prs_op_copyall(req):
             for t in tags:
                 if int(t) not in hand:
                     raise ValueError(f'tag {t} cannot be set by hand')
+                if int(t) in interp:
+                    continue
                 out.setdefault(int(t), set()).add(int(anum))
         return out
 
@@ -2261,6 +2317,7 @@ OPS = {'ping': op_ping, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detr
        'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo,
        'runnote': op_runnote, 'runnotesave': op_runnotesave, 'runtype': op_runtype,
        'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel, 'prsrecalc': op_prsrecalc,
+       'prssegment': op_prssegment,
        'tsinit': op_tsinit, 'ts': op_ts, 'tstags': op_tstags, 'tstag': op_tstag, 'tscomment': op_tscomment, 'tsexport': op_tsexport,
        'tsrelstd': op_tsrelstd, 'tspreview': op_tspreview, 'tsmeans': op_tsmeans}
 

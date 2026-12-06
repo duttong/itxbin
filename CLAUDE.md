@@ -53,6 +53,11 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   logos_data.js): tags on the selection as chips, the S tags as one Smoothing choice, a search box, the 15 most used rows
   (5-year use, cached a day in the service), then every tag by section with R/I paired by letter and sub-tags folded;
   collection/selection tags hidden when no flask/PFP/test is selected. A comment on an untagged point writes tag 281.
+  How PRS uses S tags (2025-26 data): one standard after an instrument event gets an S tag on ~every compound, each its own
+  span (~38 compounds S5, ~32 S1; ~10 standards a day on PR2, so S5 ~ 5 days); a short S0 stretch (median ~18 h) marks a
+  break. The page draws each segment start of the compound (op replies carry `segments`, `prs_segments()`), and "All
+  compounds: New segment / S0 break" (op `prssegment`, `prs_tags.new_segment()`) tags every compound the point measured,
+  each with its usual span (`usual_spans()`: its most used S1-S5 over the past year). Copy Tags leaves S tags out.
   Its Load jobs run `prs_ingest.py` (`fetch` =
   export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` from the Data view, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
