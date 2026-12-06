@@ -53,7 +53,8 @@ GCwerks' stored integration.  Being built (PRS still runs on DataQC): people wit
 comment, copyall, prssegment) with DataQC's rules (Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give
 (prs_lowess.py), recalculate a compound and month at once (prsrecalc: prs_recalc.recalc_period) and queue recalc jobs of
 every compound (prs_recalc.py through prs_ingest.py --steps recalc).
-Its Timeseries (prs_timeseries() in logos_timeseries_web.py) is read only too: no Multi-Tag and no Relative Stddev.
+Its Timeseries (prs_timeseries() in logos_timeseries_web.py) tags samples (tstag/tstags/tscomment with the analyte: prs_ts_tag,
+_ts_prs*; no S tags) and has no Relative Stddev.
 
 tag, comment, save, copyall, runnotesave, jobqueue, jobcancel, tstag and tscomment change the database and need "role" rw or admin. They call the
 same instrument and tagging code as logos_data. The account running the
@@ -2166,7 +2167,8 @@ def op_tsinit(req):
     return {
         'aircore': aircore,
         'insitu': is_insitu(inst),
-        'read_only': is_read_only(inst),      # PRS: no Multi-Tag; a point opens its analysis month (months)
+        'read_only': is_read_only(inst),      # PRS: a point opens its analysis month (months); tags through prs_tags
+        'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,     # PRS's own Multi-Tag panel (no S tags here)
         'months': by_month(inst),
         'relstd': not is_insitu(inst) and not is_read_only(inst),      # the Relative Stddev figure reads the ng tables
         'analytes': list(ts.analytes),
@@ -2180,7 +2182,7 @@ def op_tsinit(req):
         'last_data': last_data_time(req['inst'], inst),
         'tags': tag_dictionary(inst),
         'info_tags': sorted(_INFO_TAG_NUMS),
-        'tag_layout': [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
+        'tag_layout': [] if inst.inst_id == 'prs' else [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
         'dry_run': bool(DRY_RUN),
     }
@@ -2228,6 +2230,63 @@ def _ts_mf_nums(inst, wanted):
     return nums
 
 
+def _ts_prs(inst, req, check=True):
+    """PRS: (analysis_nums, pnum) of a Timeseries tag request.  Its points' mf is the analysis_num (tags are keyed on
+    analysis and compound, and the page shows one compound); check: all of them PR1/PR2 analyses."""
+    pnum = (inst.analytes or {}).get(str(req.get('analyte')))
+    if pnum is None:
+        raise ValueError(f"unknown analyte {req.get('analyte')!r}")
+    nums = sorted({int(n) for n in req.get('mf_nums') or []})
+    if len(nums) > 20000:
+        raise ValueError('too many points at once')
+    if check:
+        if not nums:
+            raise ValueError('no points selected')
+        found = {int(r['num']) for r in inst.doquery(f'SELECT num FROM hats.analysis WHERE inst_num IN ({prs_inst_sql(inst)}) '
+                                                     f'AND num IN ({",".join(map(str, nums))})') or []}
+        if found != set(nums):
+            raise ValueError("some of those points are not PRS analyses; reload and try again")
+    return nums, int(pnum)
+
+
+def _ts_prs_tags(inst, nums, pnum):
+    """{analysis_num: [[tag, comment], ...]}: the compound's hats.flags_internal tags."""
+    out = {}
+    for i in range(0, len(nums), 5000):
+        for r in inst.doquery('SELECT analysis_num n, tag_num t, comment c FROM hats.flags_internal WHERE parameter_num = %s '
+                              f"AND tag_num IS NOT NULL AND analysis_num IN ({','.join(map(str, nums[i:i + 5000]))}) "
+                              'ORDER BY tag_num', [pnum]) or []:
+            out.setdefault(str(int(r['n'])), []).append([int(r['t']), r['c'] or ''])
+    return out
+
+
+def _ts_prs_rejected(inst, nums, pnum):
+    """{analysis_num: 0/1}: prs_data_view's rejected_other_than_preliminary, the flag the time series draws."""
+    rows = inst.doquery('SELECT analysis_num n, MAX(rejected_other_than_preliminary) r FROM hats.prs_data_view '
+                        f"WHERE parameter_num = %s AND analysis_num IN ({','.join(map(str, nums))}) GROUP BY analysis_num",
+                        [pnum]) or []
+    return {str(int(r['n'])): int(r['r'] or 0) for r in rows}
+
+
+def prs_ts_tag(req):
+    """PRS: a tag on or off samples picked on the time series (prs_tags, DataQC's rules); S tags only from the Data view."""
+    import prs_tags
+    _may_write(req, 'tags')
+    inst = instrument_for(req['inst'])
+    nums, pnum = _ts_prs(inst, req)
+    tag = int(req['tag'])
+    if tag in prs_tags.interpolation_tags(inst.db):
+        raise ValueError('S tags (smoothing) are set on standards in the Data view')
+    if req['apply']:
+        n = prs_tags.apply_tag(inst.db, nums, [pnum], tag)
+    else:
+        n = prs_tags.remove_tag(inst.db, nums, [pnum], tag)
+    # flask and PFP samples only: no tank runs, so no prs_calibrations_update
+    _audit(req, f"prs timeseries tag={tag} {'on' if req['apply'] else 'off'} pnum={pnum} rows={n} analyses={nums[:50]}")
+    return {'tags': _ts_prs_tags(inst, nums, pnum), 'rej': _ts_prs_rejected(inst, nums, pnum),
+            'reject': int(tag_dictionary(inst).get(str(tag), ['', '', 0])[2])}
+
+
 def _ts_tags(inst, nums):
     tag_table, tag_key, _mf, _idc = _TagHost(inst)._tag_table_info()
     out = {}
@@ -2241,6 +2300,9 @@ def _ts_tags(inst, nums):
 def op_tstags(req):
     """The tags on some mole fractions (the Multi-Tag selection): {mf_num: [[tag, comment], ...]}."""
     inst = instrument_for(req['inst'])
+    if inst.inst_id == 'prs':
+        nums, pnum = _ts_prs(inst, req, check=False)
+        return {'tags': _ts_prs_tags(inst, nums, pnum) if nums else {}}
     nums = sorted({int(n) for n in req.get('mf_nums') or []})[:20000]
     return {'tags': _ts_tags(inst, nums) if nums else {}}
 
@@ -2248,6 +2310,8 @@ def op_tstags(req):
 def op_tstag(req):
     """Put a tag on, or take it off, mole fractions picked on the time series.  Only the tag is written, as on the
     desktop: their mole fractions and the means follow at the next batch run."""
+    if instrument_for(req['inst']).inst_id == 'prs':
+        return prs_ts_tag(req)
     _may_write(req)
     inst = instrument_for(req['inst'])
     apply = bool(req['apply'])
@@ -2263,9 +2327,18 @@ def op_tstag(req):
 
 
 def op_tscomment(req):
-    """Set the comment on every tag of the selected mole fractions (empty clears it)."""
-    _may_write(req)
+    """Set the comment on every tag of the selected mole fractions (empty clears it).  PRS: an untagged point gets tag 281
+    to hold it, and an empty comment removes the comment-only tags (prs_tags.comment_points)."""
     inst = instrument_for(req['inst'])
+    if inst.inst_id == 'prs':
+        import prs_tags
+        _may_write(req, 'tags')
+        nums, pnum = _ts_prs(inst, req)
+        comment = str(req.get('comment') or '').strip()
+        prs_tags.comment_points(inst.db, nums, [pnum], comment)
+        _audit(req, f'prs timeseries comment={comment!r} pnum={pnum} n={len(nums)}')
+        return {'tags': _ts_prs_tags(inst, nums, pnum)}
+    _may_write(req)
     nums = _ts_mf_nums(inst, req.get('mf_nums'))
     comment = str(req.get('comment') or '').strip()[:255] or None
     _TagHost(inst)._save_comment_for_mf_nums(nums, comment)

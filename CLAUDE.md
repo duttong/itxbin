@@ -39,7 +39,7 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   Chrom View works as M4's (`MS_INSTS`: GC/MS, channel 0, the quantitation ion, GCwerks' stored integration), from the
   Perseus-1 GCwerks folder PR1 and PR2 share (`CHROM_DIRS`: /nfs/hats/Perseus-1 on omi), not `Perseus_Instrument.gc_dir`.
   Web only: the desktop's Chrom View still fails for PRS (no channel; it reads `gc_dir`).
-  Its Timeseries view is read only too (see the Timeseries section).
+  Its Timeseries view tags samples too (see the Timeseries section).
   **Being built (2026-12, PRS still on DataQC, both write the same tables):** for people with rw on `pr1` (lds app grants;
   2026-12-05: Isaac Vimont, Molly Crotwell, plus whole-app Geoff and John; `PRS_TAGGERS` was dropped that day) the
   Data view tags PRS (`tag`/`comment`/`copyall` -> Perseus_Scripts `prs_tags.py`, DataQC's rules on `hats.flags_internal`,
@@ -92,8 +92,11 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   drawn at the launch time (no altitudes stored). The site buttons are FE3's and choose fECD surface data for the same
   compound (`surface_for()`: FE3's preferred channel where it has two), NWR by default; only AirCore points are
   tagged from BLD1. Web only so far; runs with no launch record (2021-22 lab runs, Apr 2025, ...) are left out.
-- PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab), read only
-  (op tsinit `read_only`: no Multi-Tag; `relstd` false: no Relative Stddev). `prs_data_view` flask (HATS) and PFP rows,
+- PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab). Multi-Tag
+  (2026-12-05, rw on pr1) tags its samples with the Data view's compact panel (`LD_prsTagPanel` in logos_data.js, no S
+  tags): a sample's `mf` is its analysis_num and the tag ops send the analyte (`prs_ts_tag`, `_ts_prs*` in the service);
+  the reply carries prs_data_view's flag (`rej`), as tag 318 counts as a reject tag but not in the flag. `relstd` false:
+  no Relative Stddev. `prs_data_view` flask (HATS) and PFP rows,
   PR1 + PR2, MLO/MKO PFPs as their `_PFP` pseudo-sites, test pairs left out; `rejected` = `rejected_other_than_preliminary`
   as in the Data view (tag 318 hides nothing). Flask and pair means from `TimeseriesWidget.build_datasets()`; 10-day and
   monthly means average each event first (as logos_compare's PRS monthly means) and come with the samples. A point opens

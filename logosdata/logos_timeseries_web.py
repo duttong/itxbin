@@ -513,6 +513,7 @@ def prs_timeseries(inst, analyte, start, end):
         'rej': _ints(df['rejected']), 'run': df['analysis_datetime'].dt.strftime('%Y-%m').tolist(),
         'at': _ts(df['analysis_datetime']), 'rt': _ints(df['run_type_num']), 'sid': _strs(df['sample_id']),
         'pair': _ints(df['pair_id_num']), 'inst': _strs(df['inst_id']),
+        'mf': _ints(df['analysis_num']),        # what Multi-Tag sends: PRS tags are keyed on analysis and compound
     }}
     # build_datasets() needs only the instrument number of its widget (M4's two-flask rule)
     ds = lts.TimeseriesWidget.build_datasets(types.SimpleNamespace(instrument=inst), df, show_flagged=True)
