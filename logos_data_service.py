@@ -46,12 +46,13 @@ writes must require a role here too.
     {"op": "tsrelstd", "inst": "m4", "analyte": "CFC-11", "start": 2025, "end": 2026}   the Relative Stddev figure
     {"op": "tspreview", "inst": "m4", "kind": "mstar_global", ...}  what an export would write (the Plot button)
 
-PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS): a month at a time of the legacy prs_data_view data,
-with its hats.flags_internal tags; smoothing, saving and run notes are refused for it, Load jobs are not. Its chromatograms
-(op chrom) are read from the Perseus-1 GCwerks folder, as M4's: the quantitation ion and GCwerks' stored integration.
-Being built (PRS still runs on DataQC): people with rw on pr1 (lds app grants) may tag (tag, comment, copyall) with DataQC's rules
-(Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give (prs_lowess.py), and queue recalc jobs
-(prs_recalc.py through prs_ingest.py --steps recalc).
+PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS) but for its tags (TAG_ONLY_INSTS): a month at a time of
+the legacy prs_data_view data, with its hats.flags_internal tags; smoothing, saving and run notes are refused for it, Load
+jobs are not. Its chromatograms (op chrom) are read from the Perseus-1 GCwerks folder, as M4's: the quantitation ion and
+GCwerks' stored integration.  Being built (PRS still runs on DataQC): people with rw on pr1 (lds app grants) may tag (tag,
+comment, copyall, prssegment) with DataQC's rules (Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give
+(prs_lowess.py), recalculate a compound and month at once (prsrecalc: prs_recalc.recalc_period) and queue recalc jobs of
+every compound (prs_recalc.py through prs_ingest.py --steps recalc).
 Its Timeseries (prs_timeseries() in logos_timeseries_web.py) is read only too: no Multi-Tag and no Relative Stddev.
 
 tag, comment, save, copyall, runnotesave, jobqueue, jobcancel, tstag and tscomment change the database and need "role" rw or admin. They call the
@@ -156,10 +157,11 @@ PAGE_INSTS = {
     'spo': ('cats', 'spo'), 'smo_cats': ('cats', 'smo'),
     'pr1': ('prs', None),       # Perseus PR1 + PR2 (lds rights and logos_integ use 'pr1'), from the legacy hats.analysis tables
 }
-# Instruments the page shows but cannot change: PRS mole fractions come from the legacy (Matlab) chain in hats.mole_fractions
-# and its tags are hats.flags_internal, so there is no tagging, smoothing or Save for it here (as the desktop).  Load jobs are
-# still allowed (logos_jobs.INSTS).
+# Instruments whose mole fractions the page does not change: PRS's come from the legacy chain in hats.mole_fractions (DataQC's,
+# or prs_recalc), so there is no smoothing method or Save for it here.  Load jobs are still allowed (logos_jobs.INSTS).
 READ_ONLY_INSTS = frozenset({'prs'})
+# Read-only instruments whose tags the page still writes, and recalculates from (PRS: Perseus_Scripts' prs_tags, prs_recalc).
+TAG_ONLY_INSTS = frozenset({'prs'})
 # Flask instruments listed by calendar month instead of by GC run (PRS has no run_time: a month of continuous traffic).
 MONTH_RUN_INSTS = frozenset({'prs'})
 
@@ -498,9 +500,9 @@ def op_init(req):
         'tags': tag_dictionary(inst),
         'auto_tags': sorted(AUTO_TAG_NUMS),
         'info_tags': sorted(_INFO_TAG_NUMS),
-        'tag_layout': prs_tag_layout(inst) if inst.inst_id == 'prs' else
-                      [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
-        'tag_only': inst.inst_id == 'prs',     # PRS: tags and recalc jobs (rw on pr1, which the page checks), no Save or smoothing
+        # PRS has its own panel (prs_tags); [] keeps an older page's Multi-Tag button
+        'tag_layout': [] if inst.inst_id == 'prs' else [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
+        'tag_only': inst.inst_id in TAG_ONLY_INSTS,     # PRS: tags and recalcs (rw on pr1, which the page checks), no Save
         'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
         'change_run_type': not by_month(inst) and not is_read_only(inst) and _conf_bool(inst, 'change_run_type'),
@@ -677,16 +679,15 @@ _HAND_TAGS = frozenset(t for section, entries in _TAG_LAYOUT if section != 'Auto
                        for e in entries for t in e[2:] if t)
 
 
-def _may_write(req, data=True, prs_tags=False):
-    """A write needs rw or admin; a data write (tags, smoothing, saves, notes) also an instrument that can be changed here.
-    data=False for the Load page's jobs, which a read-only instrument (PRS) still has.  prs_tags=True: a PRS tag write,
-    which rw on pr1 allows (PRS is otherwise read only here)."""
+def _may_write(req, kind='data'):
+    """A write needs rw or admin.  kind 'data' (tags, smoothing, saves, notes) also an instrument that is not read only;
+    'tags' (PRS tags and recalcs) one that is not read only or is TAG_ONLY_INSTS; 'job' (the Load page's jobs) any."""
     if req.get('role') not in ('rw', 'admin'):
         raise PermissionError(f"{req.get('user') or 'you'} cannot change {req.get('inst')} data")
-    if prs_tags and req.get('inst') in PAGE_INSTS and PAGE_INSTS[req['inst']][0] == 'prs':
+    cls = PAGE_INSTS.get(req.get('inst'), (None,))[0]
+    if kind == 'job' or cls not in READ_ONLY_INSTS or (kind == 'tags' and cls in TAG_ONLY_INSTS):
         return
-    if data and req.get('inst') in PAGE_INSTS and PAGE_INSTS[req['inst']][0] in READ_ONLY_INSTS:
-        raise PermissionError(f"{req['inst']} is read only on this page: its tags and mole fractions are not edited here")
+    raise PermissionError(f"{req['inst']} is read only on this page: its mole fractions are not edited here")
 
 
 def _audit(req, what):
@@ -1042,26 +1043,6 @@ def op_copyall(req):
 
 # ── PRS tagging (DataQC's rules, Perseus_Scripts prs_tags.py) and the Lowess preview (prs_lowess.py) ──
 
-def prs_tag_layout(inst):
-    """The Multi-Tag panel's rows for PRS: every hand tag of ccgg.tag_view for Perseus (hats_perseus = 1, not automated),
-    by section, as [letter, description, reject tag, 0] or [letter, description, 0, information tag].  A child tag
-    (indented in the dictionary) is shown with a leading '· '."""
-    import prs_tags
-    out = []
-    for section, tags in prs_tags.tag_layout(prs_tags.tag_list(inst.db)):
-        rows = []
-        for t in tags:
-            name = t['name']
-            child = name.startswith(' ')
-            name = re.sub(r'^\s*\([^)]*\)\s*', '', name)          # '(A..) ' / '(..S1) '
-            name = re.sub(r'\s*\[\d+\]\s*$', '', name).strip()     # ' [282]'
-            name = re.sub(r'^\d+\s*-\s*', '', name)                  # '0 - Measurement comment'
-            rows.append([t['flag'], ('· ' if child else '') + name,
-                         t['tag_num'] if t['reject'] else 0, 0 if t['reject'] else t['tag_num']])
-        out.append([section, rows])
-    return out
-
-
 _PRS_USAGE = {}           # {'at': time, 'usage': {tag_num: analyses}}: hand-tag use, refreshed daily (the query takes ~5 s)
 
 
@@ -1099,7 +1080,7 @@ def prs_preview(inst, df, req):
     t = pd.to_datetime(df['analysis_datetime'], utc=True).dt.tz_localize(None)
     changed = 0
     for inst_num in sorted({int(n) for n in pd.to_numeric(df['inst_num'], errors='coerce').dropna()}):
-        std = prs_lowess.fetch_standards(inst.db, inst_num, start, end, pnum)
+        std = prs_lowess.fetch_standards(inst.db, inst_num, start, end, pnum, carry_in=True)     # as prs_recalc
         if std.empty:
             continue
         std, _ = prs_lowess.smooth_standards(std)
@@ -1122,7 +1103,7 @@ def prs_preview(inst, df, req):
     return df, changed
 
 
-def _prs_reply(inst, req, smoothing_moved):
+def _prs_reply(inst, req, smoothing_moved, lead='Tag written.'):
     """The month reloaded (rejections follow at once, through prs_data_view), with the recomputed smoothing when an S
     tag or a standard's tag changed, and a note for the page."""
     inst, df = _load(req)
@@ -1132,9 +1113,9 @@ def _prs_reply(inst, req, smoothing_moved):
     if smoothing_moved:
         df, changed = prs_preview(inst, df, req)
     out = _view(inst, df)
-    out['note'] = 'Tag written.' + (
+    out['note'] = (lead + (
         f' The smoothing shown is recomputed from the S tags ({changed} standards change); mole fractions change '
-        'when you recalculate (Recalc now).' if changed else '')
+        'when you recalculate (Recalc now).' if changed else '')).strip()
     out['prs_changed'] = changed
     return out
 
@@ -1143,7 +1124,7 @@ def prs_op_tag(req):
     """A PRS tag on or off the selected points of this compound (hats.flags_internal), then hats.calibrations for tagged
     tank runs, as DataQC's tagger."""
     import prs_tags
-    _may_write(req, prs_tags=True)
+    _may_write(req, 'tags')
     inst, df = _load(req)
     if df is None:
         raise ValueError('no data in that month')
@@ -1155,7 +1136,7 @@ def prs_op_tag(req):
         n = prs_tags.remove_tag(inst.db, nums, [pnum], tag)
     calls = prs_tags.update_calibrations(inst.db, nums, [pnum])
     _audit(req, f"prs tag={tag} {'on' if req['apply'] else 'off'} analyses={nums} rows={n} calibrations={len(calls)}")
-    interp = {t['tag_num'] for t in prs_tags.tag_list(inst.db) if t['interpolation']}
+    interp = prs_tags.interpolation_tags(inst.db)
     stds = df.loc[pd.to_numeric(df['analysis_num'], errors='coerce').isin(nums), 'sample_type'].eq('std').any()
     return _prs_reply(inst, req, tag in interp or stds)
 
@@ -1164,7 +1145,7 @@ def prs_op_comment(req):
     """The comment on every tag of the selected points of this compound; an untagged point gets tag 281 (a comment with
     no flag) to hold it, and an empty comment clears them and removes the comment-only tags."""
     import prs_tags
-    _may_write(req, prs_tags=True)
+    _may_write(req, 'tags')
     inst, df = _load(req)
     if df is None:
         raise ValueError('no data in that month')
@@ -1184,26 +1165,28 @@ def op_prsrecalc(req):
     inst = instrument_for(req['inst'])
     if inst.inst_id != 'prs':
         raise ValueError('Recalc now is for PRS')
-    _may_write(req, prs_tags=True)
+    _may_write(req, 'tags')
     start, end = run_range(inst, req['run'])
     pnum = int(req['pnum'])
     lines, t0 = [], time.time()
     try:
         if DRY_RUN:     # DryRunDB would let the procedure calls through (they use the raw connection): report only
-            insts = prs_recalc.instruments_in(inst.db, start, end)
-            for n in insts:
-                prs_recalc.recalc(inst.db, n, start, end, pnum, insert=False, log=lines.append)
+            done = {n: len(prs_recalc.recalc(inst.db, n, start, end, pnum, insert=False, log=lines.append)[0])
+                    for n in prs_recalc.instruments_in(inst.db, start, end)}
         else:
-            insts = prs_recalc.recalc_period(inst.db, start, end, pnum, wait=0, log=lines.append)
+            done = prs_recalc.recalc_period(inst.db, start, end, pnum, wait=0, log=lines.append)
     except prs_recalc.Busy as e:
         raise ValueError(str(e))
     secs = time.time() - t0
-    _audit(req, f'prs recalc now pnum={pnum} {start}..{end} insts={insts} {secs:.1f}s' + (' (dry run)' if DRY_RUN else ''))
+    _audit(req, f'prs recalc now pnum={pnum} {start}..{end} standards={done} {secs:.1f}s' + (' (dry run)' if DRY_RUN else ''))
     inst, df = _load(req)
     out = _view(inst, df) if df is not None else {'points': None}
-    names = ' and '.join(prs_recalc.INSTS.get(n, str(n)) for n in insts) or 'no instrument'
-    out['note'] = (f'Recalculated {names} for {req["run"]} in {secs:.0f} s: smoothing and mole fractions stored.'
-                   if not DRY_RUN else f'Test service: recalc of {names} reported, nothing written.')
+    name = lambda ns: ' and '.join(prs_recalc.INSTS.get(n, str(n)) for n in ns)
+    did, none = [n for n, k in done.items() if k], [n for n, k in done.items() if not k]
+    out['note'] = ((f'Recalculated {name(did)} for {req["run"]} in {secs:.0f} s: smoothing and mole fractions stored.'
+                    if did else f'Nothing recalculated for {req["run"]}.')
+                   + (f' {name(none)} has no usable standard of this compound: left as it was.' if none else '')
+                   if not DRY_RUN else f'Test service: recalc of {name(done) or "no instrument"} reported, nothing written.')
     out['log'] = lines
     return out
 
@@ -1217,7 +1200,7 @@ def op_prssegment(req):
     inst = instrument_for(req['inst'])
     if inst.inst_id != 'prs':
         raise ValueError('New segment is for PRS')
-    _may_write(req, prs_tags=True)
+    _may_write(req, 'tags')
     inst, df = _load(req)
     if df is None:
         raise ValueError('no data in that month')
@@ -1236,15 +1219,14 @@ def prs_op_copyall(req):
     """Copy this session's tag changes (and the selected points' hand tags) to every PRS compound of the same analyses,
     as DataQC's tagger with every species ticked."""
     import prs_tags
-    _may_write(req, prs_tags=True)
+    _may_write(req, 'tags')
     inst, df = _load(req)
     if df is None:
         raise ValueError('no data in that month')
     in_month = {int(a) for a in pd.to_numeric(df['analysis_num'], errors='coerce').dropna()}
-    tags = prs_tags.tag_list(inst.db)
-    hand = {t['tag_num'] for t in tags}
+    hand = {t['tag_num'] for t in prs_tags.tag_list(inst.db)}
     # S tags are left out: each compound keeps its own span (New segment, all compounds, sets them on every compound)
-    interp = {t['tag_num'] for t in tags if t['interpolation']}
+    interp = prs_tags.interpolation_tags(inst.db)
     pnums = sorted({int(p) for p in inst.analytes.values()})
     comment = str(req.get('comment') or '').strip() or None
 
@@ -1267,12 +1249,13 @@ def prs_op_copyall(req):
         prs_tags.remove_tag(inst.db, anums, pnums, tag)
         touched |= anums
     for tag, anums in adds.items():
-        prs_tags.apply_tag(inst.db, anums, pnums, tag, comment)
+        # only the compounds each analysis measured; the source's comment where the tag has none
+        prs_tags.apply_measured(inst.db, anums, pnums, tag, comment)
         touched |= anums
     calls = prs_tags.update_calibrations(inst.db, touched, pnums) if touched else []
     _audit(req, f'prs copied adds={ {k: sorted(v) for k, v in adds.items()} } removes={ {k: sorted(v) for k, v in removes.items()} } '
                 f'compounds={len(pnums)} calibrations={len(calls)}')
-    out = _prs_reply(inst, req, True)
+    out = _prs_reply(inst, req, True, lead='')
     out.update(analytes=len(pnums), failed=[], prs=True)
     return out
 
@@ -2054,7 +2037,7 @@ def op_jobqueue(req):
     """Queue a Load job: action fetch (the daily ingest now), reload (load + recalculate a range, optionally
     re-integrating in GCwerks first) or recalc (mole fractions only).  start/end are logos_dates DATEs (UTC,
     end inclusive; no end = now)."""
-    _may_write(req, data=False)
+    _may_write(req, 'job')
     inst = req.get('inst')
     action = req.get('action')
     if action == 'means':
@@ -2143,7 +2126,7 @@ def _queue_means(req):
 
 def op_jobcancel(req):
     """Cancel a job that hasn't started."""
-    _may_write(req, data=False)
+    _may_write(req, 'job')
     db = _jobs_db()
     num = int(req['num'])
     rows = db.doquery(f'SELECT inst, status FROM {JOB_TABLE} WHERE num = %s', [num]) or []

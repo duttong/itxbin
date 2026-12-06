@@ -45,7 +45,7 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   Data view tags PRS (`tag`/`comment`/`copyall` -> Perseus_Scripts `prs_tags.py`, DataQC's rules on `hats.flags_internal`,
   live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
   and recalculates: "Recalc <compound> now" (op `prsrecalc`: `prs_recalc.recalc_period()` in the service, this compound and
-  month, ~3 s, blocks other lds requests meanwhile) or "Queue every compound" (a `recalc` job: `prs_ingest.py --steps
+  month, ~3 s, blocks other lds requests meanwhile; mole fractions are recalculated past the month's ends where the smoothing of the segment it shares with the next or last month changed) or "Queue every compound" (a `recalc` job: `prs_ingest.py --steps
   recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
   (GET_LOCK: omi's service and catsdata's jobs; Recalc now refuses while it is held). DataQC takes no lock. Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
@@ -57,7 +57,7 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   span (~38 compounds S5, ~32 S1; ~10 standards a day on PR2, so S5 ~ 5 days); a short S0 stretch (median ~18 h) marks a
   break. The page draws each segment start of the compound (op replies carry `segments`, `prs_segments()`), and "All
   compounds: New segment / S0 break" (op `prssegment`, `prs_tags.new_segment()`) tags every compound the point measured,
-  each with its usual span (`usual_spans()`: its most used S1-S5 over the past year). Copy Tags leaves S tags out.
+  each with its usual span (`usual_spans()`: its most used S1-S5 over the past year). Copy Tags leaves S tags out and tags only the compounds each analysis measured (`prs_tags.apply_measured`).
   Its Load jobs run `prs_ingest.py` (`fetch` =
   export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` from the Data view, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
