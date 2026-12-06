@@ -146,7 +146,7 @@ def site_colours(sites):
 def _ts(v):
     """Timestamps as the page's strings (UTC, to the second)."""
     s = pd.to_datetime(pd.Series(v))
-    return [None if pd.isna(t) else t.strftime('%Y-%m-%d %H:%M:%S') for t in s]
+    return s.dt.strftime('%Y-%m-%d %H:%M:%S').astype(object).where(s.notna(), None).tolist()     # vectorized: a loop took 0.3 s on 15k
 
 
 def _num(v, digits=6):
@@ -457,7 +457,9 @@ PRS_INST_NUMS = (58, 238)
 
 
 def prs_samples(inst, analyte, start, end):
-    """Every PRS flask and PFP injection with a mole fraction, sampled in [start, end] (years)."""
+    """Every PRS flask and PFP injection with a mole fraction, sampled in [start, end] (years).  sample_datetime comes from
+    the events, so its year filter has no index; a flask is analyzed after it is sampled, so analysis_datetime >= the start
+    year (indexed) gives the same rows and halves the query (2.4 -> 1.25 s for a compound, 2025-2026)."""
     pnum = (inst.analytes or {}).get(analyte)
     if pnum is None:
         raise ValueError(f'unknown analyte {analyte!r}')
@@ -471,7 +473,8 @@ def prs_samples(inst, analyte, start, end):
           AND v.sample_datetime IS NOT NULL AND v.value > -99
           AND {lts.not_test_pair('v.pair_id_num')}
           AND YEAR(v.sample_datetime) BETWEEN %s AND %s
-        ORDER BY v.sample_datetime, v.analysis_datetime""", [int(pnum), int(start), int(end)]) or []
+          AND v.analysis_datetime >= %s
+        ORDER BY v.sample_datetime, v.analysis_datetime""", [int(pnum), int(start), int(end), f'{int(start)}-01-01']) or []
     df = pd.DataFrame(rows)
     if df.empty:
         return df
@@ -507,7 +510,7 @@ def prs_timeseries(inst, analyte, start, end):
         return out
     sets = {'samples': {
         't': _ts(df['sample_datetime']), 'y': _num(df['mole_fraction']), 'site': _strs(df['site']),
-        'rej': _ints(df['rejected']), 'run': [t.strftime('%Y-%m') for t in df['analysis_datetime']],
+        'rej': _ints(df['rejected']), 'run': df['analysis_datetime'].dt.strftime('%Y-%m').tolist(),
         'at': _ts(df['analysis_datetime']), 'rt': _ints(df['run_type_num']), 'sid': _strs(df['sample_id']),
         'pair': _ints(df['pair_id_num']), 'inst': _strs(df['inst_id']),
     }}
