@@ -284,7 +284,9 @@ def points_json(instrument, df, detrend=False):
             out['inst'] = _column(df['inst_id'], 'str')
         if 'suspicious' in df.columns:
             out['susp'] = _column(df['suspicious'], 'num')
-    if detrend:
+    if instrument.inst_id == 'prs':
+        out['detrend'] = None       # no reference smoothing box (S tags): the page then skips op_detrend, which loads the month again
+    elif detrend:
         out['detrend'] = detrend_summary(instrument, df)
     return out
 
@@ -653,6 +655,9 @@ def op_load(req):
 
 def op_detrend(req):
     """The reference smoothing summary of a run (None for in situ).  Separate from op_load so the plot need not wait for it."""
+    inst = instrument_for(req['inst'])
+    if is_insitu(inst) or inst.inst_id == 'prs':        # none for these (detrend_summary): don't load the run for nothing
+        return {'detrend': None}
     inst, df = _load(req)
     return {'detrend': detrend_summary(inst, df) if df is not None else None}
 
