@@ -12,7 +12,7 @@ A job runs the instrument's own ingest script, the one cron runs daily, with a r
   reload   <inst>_ingest.py --steps [update,]load,batch -s START [-e END]   (FE3 adds export, IE3 eng
            and methods; update = gcupdate + gccalc first, when the job asks for it)
   recalc   <inst>_ingest.py --steps batch -s START [-e END]   (PRS: prs_ingest.py --steps recalc [-p PNUM], DataQC's
-           Recalc in Python; queued only by the service's PRS_TAGGERS while PRS still runs on DataQC)
+           Recalc in Python, from the Data view's Multi-Tag; rw on pr1)
   means    insitu_monthly_means_batch.py <ie3 | cats SITE> [-p PNUM] -i   (IE3 and CATS: the whole
            history of one analyte, or of all of them, from the Data page's Update monthly means)
 

@@ -40,7 +40,8 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   Perseus-1 GCwerks folder PR1 and PR2 share (`CHROM_DIRS`: /nfs/hats/Perseus-1 on omi), not `Perseus_Instrument.gc_dir`.
   Web only: the desktop's Chrom View still fails for PRS (no channel; it reads `gc_dir`).
   Its Timeseries view is read only too (see the Timeseries section).
-  **Being built (2026-12, PRS still on DataQC):** for the logins in `PRS_TAGGERS` (logos_data_service.py; Geoff only) the
+  **Being built (2026-12, PRS still on DataQC, both write the same tables):** for people with rw on `pr1` (lds app grants;
+  2026-12-05: Isaac Vimont, Molly Crotwell, plus whole-app Geoff and John; `PRS_TAGGERS` was dropped that day) the
   Data view tags PRS (`tag`/`comment`/`copyall` -> Perseus_Scripts `prs_tags.py`, DataQC's rules on `hats.flags_internal`,
   live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
   and queues `recalc` jobs (`prs_ingest.py --steps recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Op init sends
@@ -50,7 +51,7 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (5-year use, cached a day in the service), then every tag by section with R/I paired by letter and sub-tags folded;
   collection/selection tags hidden when no flask/PFP/test is selected. A comment on an untagged point writes tag 281.
   Its Load jobs run `prs_ingest.py` (`fetch` =
-  export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` for PRS_TAGGERS only, `INSTS['pr1']['actions']`), which
+  export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` from the Data view, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
   `pr1`: `pr1_export.py` (gcexport from the start's month) and `pr1_gcwerks2db.py` (into `hats.analysis`/`raw_data`/
   `ancillary_data`/`flags_internal`, from the exact start), both with `-e END` when the end is in the past (needs

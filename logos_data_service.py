@@ -49,7 +49,7 @@ writes must require a role here too.
 PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS): a month at a time of the legacy prs_data_view data,
 with its hats.flags_internal tags; smoothing, saving and run notes are refused for it, Load jobs are not. Its chromatograms
 (op chrom) are read from the Perseus-1 GCwerks folder, as M4's: the quantitation ion and GCwerks' stored integration.
-Being built (PRS still runs on DataQC): the people in PRS_TAGGERS may tag (tag, comment, copyall) with DataQC's rules
+Being built (PRS still runs on DataQC): people with rw on pr1 (lds app grants) may tag (tag, comment, copyall) with DataQC's rules
 (Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give (prs_lowess.py), and queue recalc jobs
 (prs_recalc.py through prs_ingest.py --steps recalc).
 Its Timeseries (prs_timeseries() in logos_timeseries_web.py) is read only too: no Multi-Tag and no Relative Stddev.
@@ -162,13 +162,6 @@ PAGE_INSTS = {
 READ_ONLY_INSTS = frozenset({'prs'})
 # Flask instruments listed by calendar month instead of by GC run (PRS has no run_time: a month of continuous traffic).
 MONTH_RUN_INSTS = frozenset({'prs'})
-# Who may write PRS tags and queue PRS recalc jobs while the web tools are being built (PRS still runs on DataQC): the
-# web login (lds_login()), on top of rw/admin rights on pr1.  These writes go to the live tables DataQC uses.
-PRS_TAGGERS = frozenset({'geoff.dutton'})
-
-
-def prs_tagger(req):
-    return str(req.get('user') or '').strip().lower() in PRS_TAGGERS
 
 
 def _db_alive(obj):
@@ -507,7 +500,7 @@ def op_init(req):
         'info_tags': sorted(_INFO_TAG_NUMS),
         'tag_layout': prs_tag_layout(inst) if inst.inst_id == 'prs' else
                       [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
-        'tag_only': inst.inst_id == 'prs' and prs_tagger(req),     # PRS: tags and recalc jobs, no Save or smoothing
+        'tag_only': inst.inst_id == 'prs',     # PRS: tags and recalc jobs (rw on pr1, which the page checks), no Save or smoothing
         'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
         'change_run_type': not by_month(inst) and not is_read_only(inst) and _conf_bool(inst, 'change_run_type'),
@@ -687,12 +680,10 @@ _HAND_TAGS = frozenset(t for section, entries in _TAG_LAYOUT if section != 'Auto
 def _may_write(req, data=True, prs_tags=False):
     """A write needs rw or admin; a data write (tags, smoothing, saves, notes) also an instrument that can be changed here.
     data=False for the Load page's jobs, which a read-only instrument (PRS) still has.  prs_tags=True: a PRS tag write,
-    allowed for PRS_TAGGERS."""
+    which rw on pr1 allows (PRS is otherwise read only here)."""
     if req.get('role') not in ('rw', 'admin'):
         raise PermissionError(f"{req.get('user') or 'you'} cannot change {req.get('inst')} data")
     if prs_tags and req.get('inst') in PAGE_INSTS and PAGE_INSTS[req['inst']][0] == 'prs':
-        if not prs_tagger(req):
-            raise PermissionError(f"PRS tagging on this page is being tested: {req.get('user') or 'you'} can't tag PRS here yet")
         return
     if data and req.get('inst') in PAGE_INSTS and PAGE_INSTS[req['inst']][0] in READ_ONLY_INSTS:
         raise PermissionError(f"{req['inst']} is read only on this page: its tags and mole fractions are not edited here")
@@ -1999,9 +1990,7 @@ def op_jobqueue(req):
     upd = 1 if action == 'reload' and req.get('update_gcwerks') else 0
     pnum = None
     if inst == 'pr1' and action == 'recalc':
-        # PRS recalc (prs_recalc.py) writes the live tables DataQC uses: only PRS_TAGGERS while it is being built
-        if not prs_tagger(req):
-            raise PermissionError(f"PRS recalc jobs are being tested: {req.get('user') or 'you'} can't queue them yet")
+        # PRS recalc (prs_recalc.py) writes the live tables DataQC uses; rw on pr1, as every Load job
         if req.get('pnum') not in (None, '', 0):
             pnum = int(req['pnum'])
             if pnum not in {int(p) for p in instrument_for(inst).analytes.values()}:
