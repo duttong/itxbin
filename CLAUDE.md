@@ -45,6 +45,10 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
   and queues `recalc` jobs (`prs_ingest.py --steps recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
+  Its Multi-Tag panel is PRS's own compact one (op init `prs_tags` = `prs_tags.panel()`; `buildPrsTagPanel()` in
+  logos_data.js): tags on the selection as chips, the S tags as one Smoothing choice, a search box, the 15 most used rows
+  (5-year use, cached a day in the service), then every tag by section with R/I paired by letter and sub-tags folded;
+  collection/selection tags hidden when no flask/PFP/test is selected. A comment on an untagged point writes tag 281.
   Its Load jobs run `prs_ingest.py` (`fetch` =
   export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` for PRS_TAGGERS only, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock

@@ -508,6 +508,7 @@ def op_init(req):
         'tag_layout': prs_tag_layout(inst) if inst.inst_id == 'prs' else
                       [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
         'tag_only': inst.inst_id == 'prs' and prs_tagger(req),     # PRS: tags and recalc jobs, no Save or smoothing
+        'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
         'change_run_type': not by_month(inst) and not is_read_only(inst) and _conf_bool(inst, 'change_run_type'),
         'dry_run': bool(DRY_RUN),
@@ -1043,6 +1044,22 @@ def prs_tag_layout(inst):
     return out
 
 
+_PRS_USAGE = {}           # {'at': time, 'usage': {tag_num: analyses}}: hand-tag use, refreshed daily (the query takes ~5 s)
+
+
+def prs_tag_panel(inst):
+    """The compact PRS Multi-Tag panel (prs_tags.panel): R/I pairs with their children, the smoothing (S) tags and
+    the comment tags apart, and how much each row was used in the last 5 years for the page's Common list."""
+    import prs_tags
+    if time.time() - _PRS_USAGE.get('at', 0) > 86400:
+        try:
+            _PRS_USAGE.update(at=time.time(), usage=prs_tags.usage(inst.db))
+        except Exception as e:
+            print(f'prs tag usage: {e}', flush=True)
+            _PRS_USAGE.setdefault('usage', {})
+    return prs_tags.panel(prs_tags.tag_list(inst.db), _PRS_USAGE.get('usage'))
+
+
 def _prs_points(df, wanted):
     """The requested analysis_nums, which must all be points of this load."""
     have = {int(n) for n in pd.to_numeric(df['analysis_num'], errors='coerce').dropna()}
@@ -1126,7 +1143,8 @@ def prs_op_tag(req):
 
 
 def prs_op_comment(req):
-    """The comment on every tag of the selected points of this compound (empty clears it)."""
+    """The comment on every tag of the selected points of this compound; an untagged point gets tag 281 (a comment with
+    no flag) to hold it, and an empty comment clears them and removes the comment-only tags."""
     import prs_tags
     _may_write(req, prs_tags=True)
     inst, df = _load(req)
@@ -1134,7 +1152,7 @@ def prs_op_comment(req):
         raise ValueError('no data in that month')
     nums = _prs_points(df, req.get('mf_nums'))
     comment = str(req.get('comment') or '').strip()
-    prs_tags.set_comment(inst.db, nums, [int(req['pnum'])], comment)
+    prs_tags.comment_points(inst.db, nums, [int(req['pnum'])], comment)
     _audit(req, f'prs comment={comment!r} analyses={nums}')
     return {'tags': tags_for(inst, df)}
 
