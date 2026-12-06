@@ -44,7 +44,10 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   2026-12-05: Isaac Vimont, Molly Crotwell, plus whole-app Geoff and John; `PRS_TAGGERS` was dropped that day) the
   Data view tags PRS (`tag`/`comment`/`copyall` -> Perseus_Scripts `prs_tags.py`, DataQC's rules on `hats.flags_internal`,
   live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
-  and queues `recalc` jobs (`prs_ingest.py --steps recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Op init sends
+  and recalculates: "Recalc <compound> now" (op `prsrecalc`: `prs_recalc.recalc_period()` in the service, this compound and
+  month, ~3 s, blocks other lds requests meanwhile) or "Queue every compound" (a `recalc` job: `prs_ingest.py --steps
+  recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
+  (GET_LOCK: omi's service and catsdata's jobs; Recalc now refuses while it is held). DataQC takes no lock. Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
   Its Multi-Tag panel is PRS's own compact one (op init `prs_tags` = `prs_tags.panel()`; `buildPrsTagPanel()` in
   logos_data.js): tags on the selection as chips, the S tags as one Smoothing choice, a search box, the 15 most used rows

@@ -1107,7 +1107,7 @@ def _prs_reply(inst, req, smoothing_moved):
     out = _view(inst, df)
     out['note'] = 'Tag written.' + (
         f' The smoothing shown is recomputed from the S tags ({changed} standards change); mole fractions change '
-        'at the next recalc (Recalc this month).' if changed else '')
+        'when you recalculate (Recalc now).' if changed else '')
     out['prs_changed'] = changed
     return out
 
@@ -1146,6 +1146,39 @@ def prs_op_comment(req):
     prs_tags.comment_points(inst.db, nums, [int(req['pnum'])], comment)
     _audit(req, f'prs comment={comment!r} analyses={nums}')
     return {'tags': tags_for(inst, df)}
+
+
+def op_prsrecalc(req):
+    """PRS Recalc now: this compound, the month shown, at once (prs_recalc.recalc_period: the fetch procedure, Lowess of
+    the standards, prs_calc_mole_fractions; a few seconds a compound), then the month reloaded with what was stored.
+    Refused while another PRS recalc holds hats.prs_recalc; every compound stays a Load page job.  The service handles
+    one request at a time, so other pages wait while this runs.  With --dry-run it only reports (read only)."""
+    import prs_recalc
+    inst = instrument_for(req['inst'])
+    if inst.inst_id != 'prs':
+        raise ValueError('Recalc now is for PRS')
+    _may_write(req, prs_tags=True)
+    start, end = run_range(inst, req['run'])
+    pnum = int(req['pnum'])
+    lines, t0 = [], time.time()
+    try:
+        if DRY_RUN:     # DryRunDB would let the procedure calls through (they use the raw connection): report only
+            insts = prs_recalc.instruments_in(inst.db, start, end)
+            for n in insts:
+                prs_recalc.recalc(inst.db, n, start, end, pnum, insert=False, log=lines.append)
+        else:
+            insts = prs_recalc.recalc_period(inst.db, start, end, pnum, wait=0, log=lines.append)
+    except prs_recalc.Busy as e:
+        raise ValueError(str(e))
+    secs = time.time() - t0
+    _audit(req, f'prs recalc now pnum={pnum} {start}..{end} insts={insts} {secs:.1f}s' + (' (dry run)' if DRY_RUN else ''))
+    inst, df = _load(req)
+    out = _view(inst, df) if df is not None else {'points': None}
+    names = ' and '.join(prs_recalc.INSTS.get(n, str(n)) for n in insts) or 'no instrument'
+    out['note'] = (f'Recalculated {names} for {req["run"]} in {secs:.0f} s: smoothing and mole fractions stored.'
+                   if not DRY_RUN else f'Test service: recalc of {names} reported, nothing written.')
+    out['log'] = lines
+    return out
 
 
 def prs_op_copyall(req):
@@ -2227,7 +2260,7 @@ def op_tsexport(req):
 OPS = {'ping': op_ping, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detrend': op_detrend, 'smooth': op_smooth,
        'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo,
        'runnote': op_runnote, 'runnotesave': op_runnotesave, 'runtype': op_runtype,
-       'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel,
+       'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel, 'prsrecalc': op_prsrecalc,
        'tsinit': op_tsinit, 'ts': op_ts, 'tstags': op_tstags, 'tstag': op_tstag, 'tscomment': op_tscomment, 'tsexport': op_tsexport,
        'tsrelstd': op_tsrelstd, 'tspreview': op_tspreview, 'tsmeans': op_tsmeans}
 
