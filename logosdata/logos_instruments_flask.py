@@ -863,7 +863,7 @@ class Perseus_Instrument(HATS_DB_Functions):
     # hats.analysis.sample_type strings applied as a filter in load_data.
     RUN_TYPE_MAP = {
         "All": None,
-        "Flasks": 'HATS',
+        "HATS": 'HATS',
         "PFPs": 'PFP',
         "Tanks": 'tank',
         "CCGG": 'CCGG',
@@ -1243,7 +1243,7 @@ class Perseus_Instrument(HATS_DB_Functions):
         # HATS/PFP/CCGG samples share one port_idx per category (see below) --
         # a generic group label here; per-flask site/sample/pair detail is
         # still available per-point in the click tooltip via the raw columns.
-        df.loc[df['sample_type'] == 'HATS', 'port_label'] = 'Flasks'
+        df.loc[df['sample_type'] == 'HATS', 'port_label'] = 'HATS'
         df.loc[df['sample_type'] == 'PFP', 'port_label'] = 'PFPs'
         df.loc[df['sample_type'] == 'CCGG', 'port_label'] = 'CCGG'
 
