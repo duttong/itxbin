@@ -58,6 +58,11 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   break. The page draws each segment start of the compound (op replies carry `segments`, `prs_segments()`), and "All
   compounds: New segment / S0 break" (op `prssegment`, `prs_tags.new_segment()`) tags every compound the point measured,
   each with its usual span (`usual_spans()`: its most used S1-S5 over the past year). Copy Tags leaves S tags out and tags only the compounds each analysis measured (`prs_tags.apply_measured`).
+  An S tag on a sample (tank, flask, burn) starts a segment at the next usable standard (`prs_lowess.apply_sample_tags`;
+  DataQC's fetch returns standards only and smooths across it). The samples between the standards on either side are held:
+  the earlier standard's value before the tag, the later one's from it (`held_curve`; on load `prs_hold_samples`, as the
+  view interpolates straight across). Mole fractions for samples before the tag need
+  `~/procedures/hats.prs_calc_mole_fractions_sample_stag.sql` (2026-12-07, Isaac to install); the live block holds only those after it.
   Its Load jobs run `prs_ingest.py` (`fetch` =
   export + load from last month; `reload` = `--steps [update,]export,load -s .. -e ..`; `recalc` from the Data view, `INSTS['pr1']['actions']`), which
   wraps the Perseus_Scripts repo (github duttong/Perseus_Scripts, deployed as `itxbin/Perseus_Scripts/`) under lock
