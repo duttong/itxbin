@@ -875,6 +875,18 @@ class Perseus_Instrument(HATS_DB_Functions):
         'blank': 6, 'tank': 7, 'std': 8, 'burn': 9,
     }
     STANDARD_RUN_TYPE = 8       # 'std' in SAMPLE_TYPE_NUM
+    # DataQC's sample-type colors (plot_colors in dataQC-v_105 DataQC_main.m, by type in plot_timeseries.m)
+    SAMPLE_TYPE_COLORS = {
+        'std': '#a50f0f',      # red
+        'tank': '#138f18',     # green
+        'PFP': '#9b04e1',      # purple
+        'HATS': '#da15ce',     # magenta
+        'CCGG': '#000000',     # black
+        'cal': '#daae15',      # gold
+        'blank': '#b2b2b2',    # grey
+        'burn': '#15bcda',     # cyan
+        'test': '#1e41d6',     # blue
+    }
     STANDARD_PORT_NUM = 7       # reference tank port
     EXCLUDE = [2, 4, 6, 7, 9]   # cal/test/blank/tank/burn: keep out of autoscale
     BASE_MARKER_SIZE = 40       # smaller than the 60 default -- prs loads a
@@ -1256,42 +1268,10 @@ class Perseus_Instrument(HATS_DB_Functions):
             .str.strip()
         )
 
-        # assign colors to sites (HATS/PFP/CCGG)
-        site_colors = self.site_colors()
-        df['port_color'] = df['site'].map(site_colors).fillna('gray').astype(object)
-
-        # std/cal/tank: distinct color per cylinder. sample_id is the
-        # cylinder identity for all three (for 'std' it's the reference
-        # standard itself; for 'cal'/'tank' it's the tank being calibrated,
-        # which differs from standard_serial_num -- that column names the
-        # *reference* tank used to normalize it, not the sample's own identity).
-        std_like = df['sample_type'].isin(['std', 'cal', 'tank'])
-        if std_like.any():
-            serials = df.loc[std_like, 'sample_id'].astype(str)
-            serial_codes = pd.factorize(serials)[0]
-            tank_cmap = plt.get_cmap('tab10')
-            colors = pd.Series(
-                [tank_cmap(c % 10) for c in serial_codes], index=df.index[std_like], dtype=object
-            )
-            df.loc[std_like, 'port_color'] = colors
-        df.loc[df['sample_type'] == 'std', 'port_color'] = 'red'
-        df.loc[df['sample_type'].isin(['blank', 'burn']), 'port_color'] = 'black'
-        df.loc[df['sample_type'] == 'test', 'port_color'] = 'gray'
-
-        # legend_color: the swatch color for each port_idx group's legend
-        # entry. Equal to port_color everywhere except groups that mix many
-        # per-point colors (site for HATS/PFP/CCGG, serial for cal/tank) --
-        # port_color.iloc[0] there would show one arbitrary member's color as
-        # if it applied to the whole group, so use a fixed representative
-        # color per category whenever the group has more than one identity.
+        # One color per sample type, DataQC's (dataQC-v_105 plot_timeseries.m palette, DataQC_main.m plot_colors),
+        # so PRS looks the same here as in DataQC.  legend_color is the same color: every group is one sample type.
+        df['port_color'] = df['sample_type'].map(self.SAMPLE_TYPE_COLORS).fillna('gray').astype(object)
         df['legend_color'] = df['port_color']
-        df.loc[df['sample_type'] == 'HATS', 'legend_color'] = 'steelblue'
-        df.loc[df['sample_type'] == 'PFP', 'legend_color'] = 'darkorange'
-        df.loc[df['sample_type'] == 'CCGG', 'legend_color'] = 'seagreen'
-        for st, fallback in (('cal', 'purple'), ('tank', 'saddlebrown')):
-            mask = df['sample_type'] == st
-            if mask.any() and df.loc[mask, 'sample_id'].nunique() > 1:
-                df.loc[mask, 'legend_color'] = fallback
 
         # port_idx: one group per sample_type (run_type_num already gives
         # this). Perseus loads a whole month of continuous flask/PFP traffic
