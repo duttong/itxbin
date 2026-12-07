@@ -643,7 +643,42 @@ def _load(req):
                         start_date=start, end_date=end, verbose=False)
     if df is None or df.empty:
         return inst, None
-    return inst, df.reset_index(drop=True)
+    df = df.reset_index(drop=True)
+    if inst.inst_id == 'prs':
+        df = prs_hold_samples(inst, df)
+    return inst, df
+
+
+def prs_hold_samples(inst, df):
+    """PRS as loaded: where a segment starts on a sample (an S tag on a tank, flask, burn ...), the samples between the
+    standards on either side are drawn as prs_calc_mole_fractions uses them: the earlier standard's smoothed value before
+    the tagged sample, the later one's from it.  prs_intermediate_calcs_response_view interpolates straight across (it
+    holds only at an S tag on a standard), so the stored line would run diagonally over the break.  Changes smoothed and
+    normalized_resp of those samples; mole fractions are as stored."""
+    import prs_lowess
+    if df is None or df.empty or 'smoothed' not in df.columns:
+        return df
+    t = pd.to_datetime(df['analysis_datetime'], utc=True).dt.tz_localize(None)
+    pnum = int(df['parameter_num'].iloc[0])
+    inst_nums = pd.to_numeric(df['inst_num'], errors='coerce')
+    for inst_num in sorted({int(n) for n in inst_nums.dropna()}):
+        mine = inst_nums == inst_num
+        tags = prs_lowess.sample_tags(inst.db, inst_num, t[mine].min() - pd.Timedelta(days=7), t[mine].max(), pnum)
+        if tags.empty:
+            continue
+        sm = pd.to_numeric(df['smoothed'], errors='coerce')
+        std = mine & df['sample_type'].eq('std') & (pd.to_numeric(df['rejected'], errors='coerce').fillna(0) == 0) \
+            & np.isfinite(sm) & (sm > 0)
+        if std.sum() < 2:
+            continue
+        smp = mine & ~df['sample_type'].eq('std')
+        curve, held = prs_lowess.held_curve(t[smp].to_numpy(), t[std].to_numpy(), sm[std].to_numpy(float),
+                                            tags['analysis_datetime'].to_numpy())
+        idx = df.index[smp][held]
+        if len(idx):
+            df.loc[idx, 'smoothed'] = curve[held]
+            df.loc[idx, 'normalized_resp'] = pd.to_numeric(df.loc[idx, 'response'], errors='coerce') / curve[held]
+    return df
 
 
 def op_load(req):
@@ -1076,8 +1111,9 @@ def _prs_points(df, wanted):
 
 def prs_preview(inst, df, req):
     """The month with the reference standards' Lowess smoothing recomputed from the S tags and rejections as they are
-    now (prs_lowess.py, DataQC's method), and the normalized responses that follow.  Samples take the recomputed curve
-    interpolated in time between their instrument's standards (the stored chain holds at an S tag; a preview does not).
+    now (prs_lowess.py, DataQC's method; an S tag on a sample starts a segment too, as prs_recalc), and the normalized
+    responses that follow.  Samples take the recomputed curve interpolated in time between their instrument's standards,
+    held at segment starts as the mole fractions use it (prs_lowess.held_curve).
     Mole fractions are left as stored: they change at the next recalc.  Returns (df, standards changed)."""
     import prs_lowess
     start, end = run_range(inst, req['run'])
@@ -1089,16 +1125,17 @@ def prs_preview(inst, df, req):
         std = prs_lowess.fetch_standards(inst.db, inst_num, start, end, pnum, carry_in=True)     # as prs_recalc
         if std.empty:
             continue
+        moved = prs_lowess.apply_sample_tags(inst.db, inst_num, std)
         std, _ = prs_lowess.smooth_standards(std)
+        breaks = prs_lowess.segment_breaks(std, moved)
         std = std[np.isfinite(std['interp_response'])]
         if std.empty:
             continue
         new = dict(zip(std['analysis_num'].astype(int), std['interp_response']))
         mine = pd.to_numeric(df['inst_num'], errors='coerce') == inst_num
         anum = pd.to_numeric(df['analysis_num'], errors='coerce')
-        x = (std['analysis_datetime'] - pd.Timestamp('1970-01-01')).dt.total_seconds().to_numpy()
-        xi = (t[mine] - pd.Timestamp('1970-01-01')).dt.total_seconds().to_numpy()
-        curve = np.interp(xi, x, std['interp_response'].to_numpy(float), left=np.nan, right=np.nan)
+        curve, _ = prs_lowess.held_curve(t[mine].to_numpy(), std['analysis_datetime'].to_numpy(),
+                                         std['interp_response'].to_numpy(float), breaks)
         exact = anum[mine].map(new)
         newsm = pd.Series(curve, index=df.index[mine]).where(exact.isna(), exact)
         old = pd.to_numeric(df.loc[mine, 'smoothed'], errors='coerce')
