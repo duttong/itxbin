@@ -128,7 +128,16 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   drawn at the launch time (no altitudes stored). The site buttons are FE3's and choose fECD surface data for the same
   compound (`surface_for()`: FE3's preferred channel where it has two), NWR by default; only AirCore points are
   tagged from BLD1. Web only so far; runs with no launch record (2021-22 lab runs, Apr 2025, ...) are left out.
-- PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab). Multi-Tag
+- **Flask type (2026-12-08):** every flask row of op `ts` carries `ft` (G glass / S steel from `hats.hatsflask_inv.flask_type`
+  by flask id, PRS from `prs_data_view.flask_type`; M a pair of both, P a PFP, null unknown). Where the data hold both, the
+  reply adds `pair_G`/`pair_S`, `tenday_G`, `monthly_S`, ... (that type's flasks; PFP pseudo-sites left out, the page takes
+  them from the all-flask set). The page offers Glass / Steel / Both (`#ltFtype`, localStorage `logos_ts.ftype`) only when a
+  ticked site has both types (2026: ALT, BLD, CGO, PSA, SMO, SPO, SUM, WIS); Both draws glass with its own symbol
+  (`GLASS_SYMBOL`). A stored mixed pair average (M1/M3, the 10-day/monthly SQL) is in neither type's means; OTTO is unaffected.
+- PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab). Every PRS PFP
+  site is its own `<SITE>_PFP` pseudo-site (~53 CCGG sites, op tsinit `pfp_sites`, `prs_pfp_sites()`), behind the
+  page's "PFP sites" button (`logos_ts.pfp.pr1`); before 2026-12-08 only MLO/MKO were split and LEF/NWR/THD/BLD PFPs
+  were drawn as their flask site. Multi-Tag
   (2026-12-05, rw on pr1) tags its samples with the Data view's compact panel (`LD_prsTagPanel` in logos_data.js, no S
   tags): a sample's `mf` is its analysis_num and the tag ops send the analyte (`prs_ts_tag`, `_ts_prs*` in the service);
   the reply carries prs_data_view's flag (`rej`), as tag 318 counts as a reject tag but not in the flag. `relstd` false:

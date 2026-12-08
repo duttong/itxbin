@@ -2393,6 +2393,15 @@ def op_tsinit(req):
     if aircore:      # BLD1: the site buttons choose fECD surface data; NWR is the nearest background site to the launches
         ts.sites_by_lat, ts.site_lat_map = tsweb.bld1_sites()
         defaults = ['NWR']
+    # PRS: PFPs from about 50 sites, each its own <SITE>_PFP pseudo-site, behind the page's PFP button; the flask sites
+    # keep the instrument's list (its MLO_PFP / MKO_PFP move to the PFP list)
+    pfp_sites = tsweb.prs_pfp_sites(inst) if inst.inst_id == tsweb.PRS_INST_ID else []
+    if pfp_sites:
+        ts.sites_by_lat = [s for s in ts.sites_by_lat if not s.endswith('_PFP')]
+    colours = tsweb.site_colours(ts.sites_by_lat)
+    if pfp_sites:
+        for pal, cmap in tsweb.site_colours([c for c, _ in pfp_sites]).items():
+            colours[pal].update(cmap)
     return {
         'aircore': aircore,
         'insitu': is_insitu(inst),
@@ -2406,7 +2415,8 @@ def op_tsinit(req):
         'default_analyte': cfg.get(f'instrument.{inst.inst_id}', 'default_analyte', fallback=None),
         'sites': [[s, ts.site_lat_map.get(s)] for s in ts.sites_by_lat],
         'default_sites': [s for s in defaults if s in ts.sites_by_lat],
-        'colours': tsweb.site_colours(ts.sites_by_lat),
+        'pfp_sites': pfp_sites,
+        'colours': colours,
         'exports': tsweb.export_kinds(inst),
         'start': str(inst.start_date)[:4],
         'last_data': last_data_time(req['inst'], inst),

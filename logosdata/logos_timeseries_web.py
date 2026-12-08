@@ -31,6 +31,7 @@ datasets, built here: the desktop has no PRS Timeseries tab.
 """
 
 import base64
+import functools
 import io
 import os
 import re
@@ -210,32 +211,114 @@ def _bins(df, x, value):
     d['_month'] = month
     d['_tenday'] = month + pd.to_timedelta(np.where(day <= 10, 0, np.where(day <= 20, 10, 20)), unit='D')
     out = []
+    d[value] = pd.to_numeric(d[value], errors='coerce').astype(float)
     for col in ('_tenday', '_month'):
-        g = d.groupby(['site', col])[value].agg(mean='mean', std=lambda v: float(np.std(v.to_numpy(dtype=float)))).reset_index()
+        grp = d.groupby(['site', col])[value]
+        g = pd.DataFrame({'mean': grp.mean(), 'std': grp.std(ddof=0)}).reset_index()
         out.append(_means(g.sort_values(['site', col]), col, 'mean', 'std'))
     return out[0], out[1]
+
+
+# ── Flask type (glass or steel) ──
+# Every flask row carries 'ft': 'G' glass, 'S' steel (hatsflask_inv S, SA, S85, SG), 'M' a pair or pair mean of both,
+# 'P' a PFP (never filtered: the page's flask type choice is for flasks only), None unknown (a CCGG flask under its own
+# id, a flask not in hatsflask_inv).  Where the data hold both glass and steel, the means come three ways: all flasks
+# ('pair', 'tenday', ...), glass only ('pair_G', ...) and steel only ('pair_S', ...; without the <SITE>_PFP sites, the
+# same in all three), so the page's
+# Glass / Steel / Both choice changes the aggregation without a new read.  A glass-only pair mean of a mixed pair uses its
+# glass flask(s) (M4: one flask is not a pair mean); a stored pair average of a mixed pair (M1/M3, 10-day and monthly
+# means) is in neither the glass nor the steel means.
+FT_MODES = ('G', 'S')
+_FLASK_TYPES = [0.0, {}]
+
+
+def flask_types(inst):
+    """hatsflask_inv flask id -> 'G' or 'S', read at most once an hour."""
+    if time.time() - _FLASK_TYPES[0] > 3600 or not _FLASK_TYPES[1]:
+        rows = inst.doquery("SELECT id, flask_type FROM hats.hatsflask_inv WHERE flask_type IS NOT NULL") or []
+        _FLASK_TYPES[:] = [time.time(), {str(r['id']): ft_code(r['flask_type']) for r in rows}]
+    return _FLASK_TYPES[1]
+
+
+def ft_code(t):
+    t = str(t or '').upper()
+    return 'G' if t == 'G' else 'S' if t.startswith('S') else None
+
+
+def ft_join(types):
+    """One flask type for a pair from its flasks': theirs if they agree, 'M' if glass and steel, None if any unknown."""
+    s = set(types)
+    return None if not s or None in s else s.pop() if len(s) == 1 else 'M'
+
+
+def ft_by_group(df, keys):
+    """ft_join of the 'ft' of each group of rows (a Series indexed by keys), without a Python call per group."""
+    f = df['ft']
+    g = pd.DataFrame({'G': f.isin(['G', 'M']), 'S': f.isin(['S', 'M']), 'P': f.eq('P'), 'N': f.isna()},
+                     index=df.index).groupby([df[k] for k in keys]).any()
+    out = pd.Series(None, index=g.index, dtype=object)
+    for code, mask in (('P', g['P']), ('S', g['S']), ('G', g['G']), ('M', g['G'] & g['S'])):
+        out[mask] = code
+    out[g['N']] = None
+    return out
+
+
+def ft_of_ids(ids, ftmap):
+    """The flask type of '|'-joined flask ids (a stored pair average)."""
+    return ft_join([ftmap.get(i) for i in str(ids or '').split('|') if i])
+
+
+def ng_sample_ft(df, ftmap):
+    """'ft' of ng flask rows: PFP runs 'P', flask runs (a pair id) their flask's type, others None."""
+    ft = df['sample_id'].astype(str).map(ftmap)
+    ft = ft.where((df['run_type_num'] == 1) & (df['pair_id_num'] > 0), None)
+    return ft.where(df['run_type_num'] != 5, 'P')
+
+
+def ft_mixed(df):
+    """True when the rows hold both glass and steel flasks (then the per-type means are worth sending)."""
+    s = set(df['ft'].dropna()) if df is not None and 'ft' in df else set()
+    return 'M' in s or {'G', 'S'} <= s
+
+
+def ft_rows(df, mode):
+    """The rows behind flask type mode's ('G' or 'S') means: that type's flasks and the PFPs, except at the PFP
+    pseudo-sites (<SITE>_PFP), whose means are the same for every type: the page draws those from the all-flask set."""
+    return df[df['ft'].isin([mode, 'P']) & ~df['site'].astype(str).str.endswith('_PFP')]
+
+
+def pair_ft(pm, df):
+    """'ft' of build_datasets' pair means: the types of the flasks behind each (flask pairs by pair id, PFPs 'P')."""
+    if pm is None or pm.empty:
+        return pm
+    flask = df[(df['run_type_num'] == 1) & (df['pair_id_num'] > 0)]
+    by_pair = ft_by_group(flask, ['site', 'pair_id_num']).to_dict()
+    pm = pm.copy()
+    pm['ft'] = [by_pair.get((s, p), 'P') for s, p in zip(pm['site'], pm['pair_id_num'])]
+    return pm
 
 
 def flask_means(ts, analyte):
     """The flask 10-day and monthly means of query_10day_mean_data() and query_monthly_mean_data() from one read of
     the pair means instead of two (same source, filters and site labels: M4 pools the M-system and splits out the PFP
-    pseudo-sites).  None, None for in situ instruments, whose means come from their own air data."""
+    pseudo-sites), with the glass-only and steel-only ones (binned_by_type).  {} for in situ instruments, whose means
+    come from their own air data."""
     inst = ts.instrument
     if inst.inst_id in ('ie3', 'cats'):
-        return None, None
+        return {}
     pnum = ts._resolve_pnum(analyte)
     if pnum is None:
-        return None, None
+        return {}
     channel, use_pref = ts._channel_selection(analyte)
     ch_filter = (ts._preferred_channel_filter_sql('v.channel', 'v.parameter_num', 'v.sample_datetime') if use_pref
                  else (f"AND v.channel = '{channel}'" if channel else ''))
     active = ts.get_active_sites()
     site_label, sites = ts._pair_avg_site_sql(active)
     if not sites:
-        return None, None
+        return {}
     inst_sql, inst_params = ts._binned_inst_filter()
     sql = f"""
-        SELECT {site_label} AS site, v.sample_datetime, v.pair_avg
+        SELECT {site_label} AS site, v.sample_datetime, v.pair_avg, v.pair_id_num, v.sample_id
         FROM {ts._pair_avg_source()} v
         WHERE {inst_sql} AND v.parameter_num = %s {ch_filter}
           AND {lts.not_test_pair('v.pair_id_num')}
@@ -244,10 +327,24 @@ def flask_means(ts, analyte):
     """
     df = pd.DataFrame(inst.doquery(sql, inst_params + [pnum] + sites + [ts.start_year.value(), ts.end_year.value()]))
     if df.empty:
-        return None, None
-    df = df[df['site'].isin(active)]
+        return {}
+    df = df[df['site'].isin(active)].copy()
     df['pair_avg'] = pd.to_numeric(df['pair_avg'], errors='coerce')
-    return _bins(df, 'sample_datetime', 'pair_avg')
+    ftmap = flask_types(inst)
+    df['ft'] = ['P' if not int(p or 0) else ft_of_ids(ids, ftmap) for p, ids in zip(df['pair_id_num'], df['sample_id'])]
+    return binned_by_type(df, 'sample_datetime', 'pair_avg')
+
+
+def binned_by_type(df, x, value):
+    """{'tenday', 'monthly'} of every row, and where glass and steel both occur also 'tenday_G', 'monthly_S', ...
+    of that type's rows (with the PFPs)."""
+    out = dict(zip(('tenday', 'monthly'), _bins(df, x, value)))
+    if ft_mixed(df):
+        for mode in FT_MODES:
+            sub = ft_rows(df, mode)
+            if not sub.empty:
+                out.update(zip((f'tenday_{mode}', f'monthly_{mode}'), _bins(sub, x, value)))
+    return out
 
 
 def otto_means(ts, analyte):
@@ -274,12 +371,11 @@ def means(inst, analyte, start, end, ts=None):
         fe3, name = surface_for(analyte)
         return means(fe3, name, start, end)
     if inst.inst_id == PRS_INST_ID:          # PRS: binned from its own sample rows
-        tenday, monthly = prs_means(prs_samples(inst, analyte, start, end))
-        return {k: v for k, v in {'tenday': tenday, 'monthly': monthly}.items() if v}
+        return {k: v for k, v in prs_means(prs_samples(inst, analyte, start, end)).items() if v}
     ts = ts or HeadlessTimeseries(inst, analyte, start, end)
-    tenday, monthly = flask_means(ts, analyte)
-    otto10, ottomon = otto_means(ts, analyte)
-    return {k: v for k, v in {'tenday': tenday, 'monthly': monthly, 'otto10': otto10, 'ottomon': ottomon}.items() if v}
+    out = flask_means(ts, analyte)
+    out['otto10'], out['ottomon'] = otto_means(ts, analyte)
+    return {k: v for k, v in out.items() if v}
 
 
 _MSTAR_LAST = [0.0, None]       # (when read, last year with an M1/M3 analysis)
@@ -291,6 +387,19 @@ def mstar_last_year(inst):
         rows = inst.doquery('SELECT YEAR(MAX(analysis_time)) y FROM hats.ng_analysis WHERE inst_num IN (46, 54)') or []
         _MSTAR_LAST[:] = [time.time(), int(rows[0]['y']) if rows and rows[0]['y'] is not None else 9999]
     return _MSTAR_LAST[1]
+
+
+def pair_sets(ts, df, ds):
+    """'pair' (build_datasets' pair means, with the flask type of each), and where glass and steel both occur
+    'pair_G' and 'pair_S': the pair means of that type's flasks (and the PFPs)."""
+    cols = {'pair': 'pair_id_num', 'ft': 'ft'}
+    out = {'pair': _means(pair_ft(ds.get('Pair mean'), df), 'sample_datetime', 'mean', 'std', cols)}
+    if not df.empty and ft_mixed(df):
+        for mode in FT_MODES:
+            sub = ft_rows(df, mode)
+            pm = ts.build_datasets(sub, show_flagged=True).get('Pair mean') if not sub.empty else None
+            out[f'pair_{mode}'] = _means(pair_ft(pm, sub), 'sample_datetime', 'mean', 'std', cols)
+    return out
 
 
 def timeseries(inst, analyte, start, end, with_means=True):
@@ -308,12 +417,15 @@ def timeseries(inst, analyte, start, end, with_means=True):
     sets = out['sets']
 
     df = ts.query_flask_data(force=True, analyte=analyte)
+    ftmap = flask_types(inst)
     if not df.empty:
+        df['ft'] = ng_sample_ft(df, ftmap)
         sets['samples'] = {
             't': _ts(df['sample_datetime']), 'y': _num(df['mole_fraction']), 'site': _strs(df['site']),
             'rej': _ints(df['rejected'].fillna(0)), 'mf': _ints(df['ng_mole_fraction_num']),
             'run': _ts(df['run_time']), 'at': _ts(df['analysis_datetime']), 'rt': _ints(df['run_type_num']),
             'sid': _strs(df['sample_id']), 'pair': _ints(df['pair_id_num']), 'ch': _strs(df['channel']),
+            'ft': _strs(df['ft']),
         }
     ds = ts.build_datasets(df, show_flagged=True)
     fm = ds.get('Flask mean', pd.DataFrame())
@@ -322,8 +434,11 @@ def timeseries(inst, analyte, start, end, with_means=True):
         mfm = ts.query_mstar_flask_data(analyte)       # M1/M3 store flask means: they join "Flask mean"
         if not mfm.empty:
             fm = pd.concat([d for d in (fm, mfm) if not d.empty], ignore_index=True)
-    sets['flask'] = _means(fm, 'sample_datetime', 'mean', 'std', {'sid': 'sample_id'})
-    sets['pair'] = _means(ds.get('Pair mean', pd.DataFrame()), 'sample_datetime', 'mean', 'std', {'pair': 'pair_id_num'})
+    if not fm.empty:
+        fm = fm.copy()
+        fm['ft'] = fm['sample_id'].astype(str).map(ftmap)
+    sets['flask'] = _means(fm, 'sample_datetime', 'mean', 'std', {'sid': 'sample_id', 'ft': 'ft'})
+    sets.update(pair_sets(ts, df, ds))
 
     if mstar:      # M1/M3 pair means: the pre-2022 half of "All samples", with the mole fractions behind each
         mp = ts.query_mstar_pair_data(analyte, include_tagged=True)
@@ -332,6 +447,8 @@ def timeseries(inst, analyte, start, end, with_means=True):
                 't': _ts(mp['sample_datetime']), 'y': _num(mp['pair_avg']), 'site': _strs(mp['site']),
                 'rej': _ints(mp['rejected'].fillna(0)), 'pair': _ints(mp['pair_id_num']),
                 'flasks': [list(x) for x in mp['flask_ids']], 'mfs': [list(x) for x in mp['mf_nums']],
+                'ft': ['P' if str(site).endswith('_PFP') else ft_join([ftmap.get(str(f)) for f in fl])
+                       for site, fl in zip(mp['site'], mp['flask_ids'])],
             }
 
     insitu = ts.query_insitu_data(analyte, force=True)
@@ -353,8 +470,9 @@ def timeseries(inst, analyte, start, end, with_means=True):
         m = means(inst, analyte, start, end, ts)
         for k in ('tenday', 'monthly'):
             sets[k] = _merge(m.get(k), sets.get(k))
-        for k in ('otto10', 'ottomon'):
-            sets[k] = m.get(k)
+        for k, v in m.items():
+            if k not in ('tenday', 'monthly'):
+                sets[k] = v
     out['means'] = bool(with_means)
 
     if is_fe3:
@@ -448,9 +566,10 @@ def bld1_sites():
 # ── PRS (Perseus PR1 + PR2): the legacy prs_data_view chain, read only ──
 # The desktop has no PRS Timeseries tab, so this is the web's own, as the Data view reads PRS: prs_data_view (PR1 58 and
 # PR2 238 together), rejected = rejected_other_than_preliminary (tag 318, "preliminary", is a release marker that covers
-# much good data, so it does not hide points).  Flask and PFP samples only; PFPs at MLO/MKO are their PFP pseudo-sites,
-# as query_flask_data() does.  Flask and pair means come from TimeseriesWidget.build_datasets(); the 10-day and monthly
-# means average each sampling event first, as logos_compare's PRS monthly means (query_pr1_monthly_mean_data) do.
+# much good data, so it does not hide points).  Flask and PFP samples only; every PFP site is its own <SITE>_PFP
+# pseudo-site (query_flask_data() splits only MLO/MKO; the page shows them behind its PFP sites button).  Flask and
+# pair means come from TimeseriesWidget.build_datasets(); the 10-day and monthly means average each sampling event
+# first, as logos_compare's PRS monthly means (query_pr1_monthly_mean_data) do.
 # Nothing here writes: PRS is read only on the page (no Multi-Tag), and a point opens its analysis month in the Data view.
 PRS_INST_ID = 'prs'
 PRS_INST_NUMS = (58, 238)
@@ -465,7 +584,7 @@ def prs_samples(inst, analyte, start, end):
         raise ValueError(f'unknown analyte {analyte!r}')
     rows = inst.doquery(f"""
         SELECT v.analysis_num, v.analysis_datetime, v.sample_datetime, v.inst_id, v.sample_id, v.pair_id_num,
-               v.event_num, UPPER(v.site) AS site, v.sample_type, v.value,
+               v.event_num, UPPER(v.site) AS site, v.sample_type, v.flask_type, v.value,
                v.rejected_other_than_preliminary AS rejected
         FROM hats.prs_data_view v
         WHERE v.inst_num IN ({",".join(map(str, PRS_INST_NUMS))}) AND v.parameter_num = %s
@@ -485,20 +604,42 @@ def prs_samples(inst, analyte, start, end):
     df['pair_id_num'] = pd.to_numeric(df['pair_id_num'], errors='coerce').fillna(0).astype(int)
     df['event_num'] = pd.to_numeric(df['event_num'], errors='coerce').fillna(0).astype(int)
     df['run_type_num'] = np.where(df['sample_type'] == 'PFP', 5, 1)        # Perseus_Instrument.SAMPLE_TYPE_NUM
-    for pfp_site, base in lts.PFP_SITES.items():
-        df.loc[(df['site'] == base) & (df['run_type_num'] == 5), 'site'] = pfp_site
+    pfp = df['run_type_num'] == 5
+    df.loc[pfp, 'site'] = df.loc[pfp, 'site'] + '_PFP'      # every PFP site is its own pseudo-site (op tsinit pfp_sites)
+    df['ft'] = [ft_code(t) for t in df.pop('flask_type')]
+    df.loc[pfp, 'ft'] = 'P'
     return df
 
 
+_PRS_PFP_SITES = [0.0, []]
+
+
+def prs_pfp_sites(inst):
+    """[[code_PFP, lat], ...] north to south: every site with PRS PFP samples (the Timeseries view's PFP site buttons),
+    read at most once a day."""
+    if time.time() - _PRS_PFP_SITES[0] > 86400 or not _PRS_PFP_SITES[1]:
+        rows = inst.doquery(f"""
+            SELECT UPPER(s.code) AS code, s.lat FROM gmd.site s
+            WHERE s.num IN (SELECT DISTINCT a.site_num FROM hats.analysis a
+                            WHERE a.inst_num IN ({",".join(map(str, PRS_INST_NUMS))}) AND a.sample_type = 'PFP')
+            ORDER BY s.lat DESC""") or []
+        _PRS_PFP_SITES[:] = [time.time(), [[f"{r['code']}_PFP", None if r['lat'] is None else float(r['lat'])] for r in rows]]
+    return _PRS_PFP_SITES[1]
+
+
 def prs_means(df):
-    """10-day and monthly means of the unrejected PRS samples: each event (site, sample time, event) averaged first."""
+    """10-day and monthly means of the unrejected PRS samples: each event (site, sample time, event) averaged first;
+    and the glass-only and steel-only ones (binned_by_type: an event's flask type from its flasks')."""
     if df is None or df.empty:
-        return None, None
+        return {}
     clean = df[(df['rejected'] == 0) & df['mole_fraction'].notna()]
     if clean.empty:
-        return None, None
-    ev = clean.groupby(['site', 'sample_datetime', 'event_num'], as_index=False)['mole_fraction'].mean()
-    return _bins(ev, 'sample_datetime', 'mole_fraction')
+        return {}
+    keys = ['site', 'sample_datetime', 'event_num']
+    ev = clean.groupby(keys)['mole_fraction'].mean().to_frame()
+    ev['ft'] = ft_by_group(clean, keys)
+    ev = ev.reset_index()
+    return binned_by_type(ev, 'sample_datetime', 'mole_fraction')
 
 
 def prs_timeseries(inst, analyte, start, end):
@@ -512,14 +653,20 @@ def prs_timeseries(inst, analyte, start, end):
         't': _ts(df['sample_datetime']), 'y': _num(df['mole_fraction']), 'site': _strs(df['site']),
         'rej': _ints(df['rejected']), 'run': df['analysis_datetime'].dt.strftime('%Y-%m').tolist(),
         'at': _ts(df['analysis_datetime']), 'rt': _ints(df['run_type_num']), 'sid': _strs(df['sample_id']),
-        'pair': _ints(df['pair_id_num']), 'inst': _strs(df['inst_id']),
+        'pair': _ints(df['pair_id_num']), 'inst': _strs(df['inst_id']), 'ft': _strs(df['ft']),
         'mf': _ints(df['analysis_num']),        # what Multi-Tag sends: PRS tags are keyed on analysis and compound
     }}
     # build_datasets() needs only the instrument number of its widget (M4's two-flask rule)
-    ds = lts.TimeseriesWidget.build_datasets(types.SimpleNamespace(instrument=inst), df, show_flagged=True)
-    sets['flask'] = _means(ds.get('Flask mean'), 'sample_datetime', 'mean', 'std', {'sid': 'sample_id'})
-    sets['pair'] = _means(ds.get('Pair mean'), 'sample_datetime', 'mean', 'std', {'pair': 'pair_id_num'})
-    sets['tenday'], sets['monthly'] = prs_means(df)
+    prs_ts = types.SimpleNamespace(build_datasets=functools.partial(lts.TimeseriesWidget.build_datasets,
+                                                                    types.SimpleNamespace(instrument=inst)))
+    ds = prs_ts.build_datasets(df, show_flagged=True)
+    fm = ds.get('Flask mean')
+    if fm is not None and not fm.empty:
+        ft = df.drop_duplicates(['site', 'sample_id']).set_index(['site', 'sample_id'])['ft']
+        fm = fm.assign(ft=[ft.get((a, b)) for a, b in zip(fm['site'], fm['sample_id'])])
+    sets['flask'] = _means(fm, 'sample_datetime', 'mean', 'std', {'sid': 'sample_id', 'ft': 'ft'})
+    sets.update(pair_sets(prs_ts, df, ds))
+    sets.update(prs_means(df))
     out['sets'] = {k: v for k, v in sets.items() if v}
     return out
 
