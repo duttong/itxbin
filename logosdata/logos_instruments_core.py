@@ -921,13 +921,34 @@ class HATS_DB_Functions(LOGOS_Instruments):
                 by_tag.setdefault(int(tag_num), set()).add(int(analysis_num))
         return {t: sorted(a) for t, a in by_tag.items()}
 
-    def update_flags_all_analytes(self, pending_adds, pending_removes=None):
+    @staticmethod
+    def _analyte_filter(targets, alias="mf"):
+        """SQL (' AND (...)', params) keeping the rows of some analytes: targets = [(parameter_num, channel or None)],
+        a channel of None matching any channel.  None = every analyte (no filter)."""
+        if targets is None:
+            return "", []
+        if not targets:
+            return " AND FALSE", []
+        parts, params = [], []
+        for pnum, ch in targets:
+            if ch:
+                parts.append(f"({alias}.parameter_num = %s AND {alias}.channel = %s)")
+                params += [int(pnum), str(ch)]
+            else:
+                parts.append(f"{alias}.parameter_num = %s")
+                params.append(int(pnum))
+        return f" AND ({' OR '.join(parts)})", params
+
+    def update_flags_all_analytes(self, pending_adds, pending_removes=None, targets=None):
         """Propagate reject-tag changes to every analyte sharing each analysis_num.
 
         Both arguments map analysis_num -> set of tag_nums: tags the user
         applied (pending_adds) or removed (pending_removes) on the current
         analyte that should be mirrored onto all other analytes' rows.
+        targets: [(parameter_num, channel or None)] to limit it to some analytes (the lds page's
+        analyte boxes); None = every analyte.
         """
+        only, only_params = self._analyte_filter(targets)
         for tag_num, analysis_nums in self._pending_tags_by_tag(pending_adds).items():
             sql_set = f"""
                 INSERT IGNORE INTO hats.ng_mole_fraction_tags (
@@ -938,9 +959,9 @@ class HATS_DB_Functions(LOGOS_Instruments):
                 FROM hats.ng_mole_fractions mf
                 JOIN hats.ng_analysis a ON mf.analysis_num = a.num
                 WHERE a.inst_num = {self.inst_num}
-                AND mf.analysis_num IN ({','.join(['%s'] * len(analysis_nums))});
+                AND mf.analysis_num IN ({','.join(['%s'] * len(analysis_nums))}){only};
             """
-            self.db.doquery(sql_set, [tag_num, *analysis_nums])
+            self.db.doquery(sql_set, [tag_num, *analysis_nums, *only_params])
 
         for tag_num, analysis_nums in self._pending_tags_by_tag(pending_removes).items():
             sql_del = f"""
@@ -949,9 +970,9 @@ class HATS_DB_Functions(LOGOS_Instruments):
                 JOIN hats.ng_analysis a ON mf.analysis_num = a.num
                 WHERE a.inst_num = {self.inst_num}
                 AND t.tag_num = %s
-                AND mf.analysis_num IN ({','.join(['%s'] * len(analysis_nums))});
+                AND mf.analysis_num IN ({','.join(['%s'] * len(analysis_nums))}){only};
             """
-            self.db.doquery(sql_del, [tag_num, *analysis_nums])
+            self.db.doquery(sql_del, [tag_num, *analysis_nums, *only_params])
             
     def scale_values(self, tank, pnum, run_date=None):
         """

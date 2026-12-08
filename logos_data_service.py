@@ -51,7 +51,7 @@ PRS (page id pr1, Perseus PR1 + PR2) is read only (READ_ONLY_INSTS) but for its 
 the legacy prs_data_view data, with its hats.flags_internal tags; smoothing, saving and run notes are refused for it, Load
 jobs are not. Its chromatograms (op chrom) are read from the Perseus-1 GCwerks folder, as M4's: the quantitation ion and
 GCwerks' stored integration.  Being built (PRS still runs on DataQC): people with rw on pr1 (lds app grants) may tag (tag,
-comment, copyall, prssegment) with DataQC's rules (Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give
+comment, copyall: to the compounds checked, S tags included) with DataQC's rules (Perseus_Scripts' prs_tags.py), see the Lowess curve their S tags give
 (prs_lowess.py), recalculate a compound and month at once (prsrecalc: prs_recalc.recalc_period) and queue recalc jobs of
 every compound (prs_recalc.py through prs_ingest.py --steps recalc).
 Its Timeseries (prs_timeseries() in logos_timeseries_web.py) tags samples (tstag/tstags/tscomment with the analyte: prs_ts_tag,
@@ -435,6 +435,40 @@ def analyte_list(instrument):
     return [{'name': name, 'pnum': int(pnum), 'channel': channel_of(name)} for name, pnum in instrument.analytes.items()]
 
 
+# Analytes tagged and recalculated together (the batch does them as one), by instrument class id: checking one of them
+# among the page's analyte boxes takes the others along.
+LINKED_PNUMS = {'m4': [(32, 178)]}          # M4 CFC-113 and CFC-113a, deconvolved as a pair
+
+
+def tag_targets(inst, names, current=None, analytes=None):
+    """The page's analyte boxes (display names) -> [{'name', 'pnum', 'channel'}] in the instrument's order, with the
+    analyte shown (current) and any linked to a checked one; None (no list sent) = every analyte.
+    analytes: {name: pnum} when the view names them otherwise (the in situ Timeseries: one stream per compound, no
+    channel, so a compound there stands for every channel it has)."""
+    if names is None:
+        return None
+    if isinstance(names, str):
+        names = [n for n in names.split(',') if n.strip()]
+    known = ([{'name': n, 'pnum': int(p), 'channel': None} for n, p in analytes.items()] if analytes is not None
+             else analyte_list(inst))
+    by = {a['name']: a for a in known}
+    want = {str(n) for n in names}
+    bad = sorted(want - set(by))
+    if bad:
+        raise ValueError(f"not {inst.inst_id} analytes: {', '.join(bad)}")
+    if current in by:
+        want.add(current)
+    for group in LINKED_PNUMS.get(inst.inst_id, []):
+        if any(by[n]['pnum'] in group for n in want):
+            want |= {a['name'] for a in known if a['pnum'] in group}
+    return [a for a in known if a['name'] in want]
+
+
+def _pairs_of(targets):
+    """tag_targets() -> the [(parameter_num, channel or None)] the instrument's SQL filter takes; None stays None."""
+    return None if targets is None else [(a['pnum'], a['channel']) for a in targets]
+
+
 def op_ping(req):
     return {'ok': True, 'pid': os.getpid(), 'up_s': round(time.time() - _started, 1),
             'instruments': sorted(_instruments)}
@@ -506,6 +540,7 @@ def op_init(req):
         'info_tags': sorted(_INFO_TAG_NUMS),
         # PRS has its own panel (prs_tags); [] keeps an older page's Multi-Tag button
         'tag_layout': [] if inst.inst_id == 'prs' else [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
+        'linked_pnums': [list(g) for g in LINKED_PNUMS.get(inst.inst_id, [])],    # analyte boxes: checked together
         'tag_only': inst.inst_id in TAG_ONLY_INSTS,     # PRS: tags and recalcs (rw on pr1, which the page checks), no Save
         'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
@@ -1010,8 +1045,9 @@ def op_save(req):
 
 
 def op_copyall(req):
-    """Copy this session's tag changes to every analyte of the same injections, then
-    recalculate and save every analyte of the run (logos_data's Copy Tags to all Analytes)."""
+    """Copy this session's tag changes to the other analytes of the same injections, then recalculate and save those
+    analytes for the run (logos_data's Copy Tags to all Analytes).  analytes: the display names checked on the page (the
+    analyte shown and linked ones come along); none sent = every analyte."""
     if instrument_for(req['inst']).inst_id == 'prs':
         return prs_op_copyall(req)
     _may_write(req)
@@ -1028,22 +1064,25 @@ def op_copyall(req):
         return out
 
     adds, removes = pending(req.get('adds'), True), pending(req.get('removes'), False)
-    inst.update_flags_all_analytes(adds, removes)
+    # the analytes checked on the page (and the one shown); no list = every analyte, as before
+    targets = tag_targets(inst, req.get('analytes'), _analyte_name(inst, req.get('pnum'), req.get('channel')))
+    inst.update_flags_all_analytes(adds, removes, _pairs_of(targets))
     comment = str(req.get('comment') or '').strip()[:255]
     if comment and adds:
         # The comment the copied tags' source carried goes with them, on the rows that have none yet.
         tag_table, _tag_key, mf_table, _idc = _TagHost(inst)._tag_table_info()
+        only, only_params = inst._analyte_filter(_pairs_of(targets), 'm')
         for tag in sorted({t for ts in adds.values() for t in ts}):
             anums = sorted(a for a, ts in adds.items() if tag in ts)
             inst.db.doquery(
                 f'UPDATE {tag_table} t JOIN {mf_table} m ON t.{_tag_key} = m.num SET t.comment = %s '
-                f"WHERE t.tag_num = %s AND m.analysis_num IN ({','.join(['%s'] * len(anums))}) AND (t.comment IS NULL OR t.comment = '')",
-                [comment, tag] + anums)
+                f"WHERE t.tag_num = %s AND m.analysis_num IN ({','.join(['%s'] * len(anums))}) AND (t.comment IS NULL OR t.comment = '')"
+                + only, [comment, tag] + anums + only_params)
     if is_week(inst, req['run']):
         # The cal injections' tags reach the other analytes; each analyte's weekly fit is then recomputed (by the method
         # recorded for the week) and the week's air-port mole fractions recalculated from it.
         week, failed, refit_n = str(req['run']), [], 0
-        analytes = analyte_list(inst)
+        analytes = analyte_list(inst) if targets is None else targets
         for a in analytes:
             try:
                 method = int(inst.get_week_mf_method(a['pnum'], a['channel'], week))
@@ -1060,7 +1099,7 @@ def op_copyall(req):
         return out
     start, end = run_range(inst, req['run'])
     failed = []
-    analytes = analyte_list(inst)
+    analytes = analyte_list(inst) if targets is None else targets
     # tags on cal or reference injections change every analyte's weekly fits: refit them before the mole fractions
     refit = is_insitu(inst) and 'analysis_num' in df.columns and 'port' in df.columns and \
         df.loc[pd.to_numeric(df['analysis_num'], errors='coerce').isin(set(adds) | set(removes)), 'port'].isin(_cal_ports(inst)).any()
@@ -1235,33 +1274,12 @@ def op_prsrecalc(req):
     return out
 
 
-def op_prssegment(req):
-    """PRS: start a new sensitivity segment at the selected point(s) on every compound they measured, as PRS does at an
-    instrument event: mode 'usual' = each compound's usual span (prs_tags.usual_spans: its most used S1-S5 over the
-    past year), or an S flag ('S0' for a break) on all.  Written at once; the mole fractions follow a recalc of every
-    compound (the Load page job)."""
-    import prs_tags
-    inst = instrument_for(req['inst'])
-    if inst.inst_id != 'prs':
-        raise ValueError('New segment is for PRS')
-    _may_write(req, 'tags')
-    inst, df = _load(req)
-    if df is None:
-        raise ValueError('no data in that month')
-    nums = _prs_points(df, req.get('mf_nums'))
-    mode = str(req.get('mode') or 'usual')
-    groups = prs_tags.new_segment(inst.db, nums, None if mode == 'usual' else mode)
-    total = sum(len(v) for v in groups.values())
-    _audit(req, f'prs new segment mode={mode} analyses={nums} ' + ' '.join(f'{f}:{len(v)}' for f, v in sorted(groups.items())))
-    out = _prs_reply(inst, req, True)
-    out['note'] = (f'New segment on {total} compounds: ' + ', '.join(f'{f} on {len(v)}' for f, v in sorted(groups.items()))
-                   + '. Queue every compound to recalculate them.')
-    return out
-
-
 def prs_op_copyall(req):
-    """Copy this session's tag changes (and the selected points' hand tags) to every PRS compound of the same analyses,
-    as DataQC's tagger with every species ticked."""
+    """Copy this session's tag changes (and the selected points' hand tags) to the PRS compounds checked on the page (every
+    compound when none are sent) of the same analyses, as DataQC's tagger with those species ticked.  Only the compounds
+    each analysis measured get a tag.  S tags are copied too (each compound's smoothing can differ, so it is the
+    user's choice): an S tag replaces any other on the target, and an S tag taken off (Smoothing: None) takes every S tag
+    off the targets' points, unless the same points got another S tag."""
     import prs_tags
     _may_write(req, 'tags')
     inst, df = _load(req)
@@ -1269,9 +1287,9 @@ def prs_op_copyall(req):
         raise ValueError('no data in that month')
     in_month = {int(a) for a in pd.to_numeric(df['analysis_num'], errors='coerce').dropna()}
     hand = {t['tag_num'] for t in prs_tags.tag_list(inst.db)}
-    # S tags are left out: each compound keeps its own span (New segment, all compounds, sets them on every compound)
     interp = prs_tags.interpolation_tags(inst.db)
-    pnums = sorted({int(p) for p in inst.analytes.values()})
+    targets = tag_targets(inst, req.get('analytes'), _analyte_name(inst, req.get('pnum'), None))
+    pnums = sorted({int(p) for p in inst.analytes.values()} if targets is None else {a['pnum'] for a in targets})
     comment = str(req.get('comment') or '').strip() or None
 
     def by_tag(d):
@@ -1282,25 +1300,33 @@ def prs_op_copyall(req):
             for t in tags:
                 if int(t) not in hand:
                     raise ValueError(f'tag {t} cannot be set by hand')
-                if int(t) in interp:
-                    continue
                 out.setdefault(int(t), set()).add(int(anum))
         return out
 
     adds, removes = by_tag(req.get('adds')), by_tag(req.get('removes'))
-    touched = set()
+    s_added = set().union(*[a for t, a in adds.items() if t in interp])
+    touched, s_moved = set(), False
     for tag, anums in removes.items():
-        prs_tags.remove_tag(inst.db, anums, pnums, tag)
+        if tag in interp:
+            # Smoothing: None on the source: no S tag on the targets either (whichever span they had)
+            anums = anums - s_added
+            for t in interp:
+                if anums:
+                    prs_tags.remove_tag(inst.db, anums, pnums, t)
+            s_moved = s_moved or bool(anums)
+        else:
+            prs_tags.remove_tag(inst.db, anums, pnums, tag)
         touched |= anums
     for tag, anums in adds.items():
         # only the compounds each analysis measured; the source's comment where the tag has none
-        prs_tags.apply_measured(inst.db, anums, pnums, tag, comment)
+        prs_tags.apply_measured(inst.db, anums, pnums, tag, comment if tag not in interp else None)
         touched |= anums
+        s_moved = s_moved or tag in interp
     calls = prs_tags.update_calibrations(inst.db, touched, pnums) if touched else []
     _audit(req, f'prs copied adds={ {k: sorted(v) for k, v in adds.items()} } removes={ {k: sorted(v) for k, v in removes.items()} } '
                 f'compounds={len(pnums)} calibrations={len(calls)}')
     out = _prs_reply(inst, req, True, lead='')
-    out.update(analytes=len(pnums), failed=[], prs=True)
+    out.update(analytes=len(pnums), failed=[], prs=True, s_moved=s_moved)
     return out
 
 def _finite(v):
@@ -2303,6 +2329,7 @@ def op_tsinit(req):
         'relstd': not is_insitu(inst) and not is_read_only(inst),      # the Relative Stddev figure reads the ng tables
         'analytes': list(ts.analytes),
         'pnums': {name: int(p) for name, p in ts.analytes.items()},
+        'linked_pnums': [list(g) for g in LINKED_PNUMS.get(inst.inst_id, [])],
         'default_analyte': cfg.get(f'instrument.{inst.inst_id}', 'default_analyte', fallback=None),
         'sites': [[s, ts.site_lat_map.get(s)] for s in ts.sites_by_lat],
         'default_sites': [s for s in defaults if s in ts.sites_by_lat],
@@ -2360,6 +2387,62 @@ def _ts_mf_nums(inst, wanted):
     return nums
 
 
+def _ts_named(inst):
+    """The Timeseries view's analytes, {name: pnum}: in situ shows one (preferred channel) stream per compound, named
+    without its channel (HeadlessTimeseries); the others use the instrument's names."""
+    if not is_insitu(inst):
+        return dict(inst.analytes)
+    out = {}
+    for name, p in inst.analytes.items():
+        out.setdefault(re.sub(r'\s+\([^()]+\)\s*$', '', name), p)
+    return out
+
+
+def _ts_targets(inst, req):
+    """The analytes a Timeseries tag goes to (the page's analyte boxes, with the one shown), or None for the one shown
+    only (no list sent, as before)."""
+    if req.get('analytes') is None:
+        return None
+    return tag_targets(inst, req['analytes'], req.get('analyte'), _ts_named(inst) if is_insitu(inst) else None)
+
+
+def _ts_spread(inst, nums, targets, current):
+    """The mole fraction numbers picked (of the analyte shown) and those of the same analyses for the other analytes
+    checked.  In situ, a compound checked stands for every channel it has."""
+    others = [a for a in targets or [] if a['name'] != current]
+    if not others:
+        return nums
+    mf = 'hats.ng_insitu_mole_fractions' if is_insitu(inst) else 'hats.ng_mole_fractions'
+    anums = set()
+    for i in range(0, len(nums), 5000):
+        anums |= {int(r['a']) for r in inst.doquery(f'SELECT DISTINCT analysis_num a FROM {mf} '
+                                                     f"WHERE num IN ({','.join(map(str, nums[i:i + 5000]))})") or []}
+    if not anums:
+        return nums
+    only, params = inst._analyte_filter(_pairs_of(others), 'mf')
+    anums, out = sorted(anums), set(nums)
+    for i in range(0, len(anums), 5000):
+        out |= {int(r['num']) for r in inst.doquery(f'SELECT mf.num FROM {mf} mf '
+                                                     f"WHERE mf.analysis_num IN ({','.join(map(str, anums[i:i + 5000]))}){only}",
+                                                     params) or []}
+    return sorted(out)
+
+
+def _prs_comment_measured(db, nums, pnums, comment):
+    """prs_tags.comment_points on each analysis for only those of pnums it measured (so no comment-only tag lands on a
+    compound the analysis has no data for)."""
+    import prs_tags
+    if len(pnums) == 1:
+        return prs_tags.comment_points(db, nums, pnums, comment)
+    groups = {}
+    for a, have in prs_tags.measured_by(db, nums).items():
+        ps = frozenset(have & set(pnums))
+        if ps:
+            groups.setdefault(ps, []).append(a)
+    for ps, ans in groups.items():
+        prs_tags.comment_points(db, ans, sorted(ps), comment)
+
+
 def _ts_prs(inst, req, check=True):
     """PRS: (analysis_nums, pnum) of a Timeseries tag request.  Its points' mf is the analysis_num (tags are keyed on
     analysis and compound, and the page shows one compound); check: all of them PR1/PR2 analyses."""
@@ -2407,12 +2490,15 @@ def prs_ts_tag(req):
     tag = int(req['tag'])
     if tag in prs_tags.interpolation_tags(inst.db):
         raise ValueError('S tags (smoothing) are set on standards in the Data view')
+    targets = _ts_targets(inst, req)
+    pnums = sorted({pnum} | {a['pnum'] for a in targets or []})
     if req['apply']:
-        n = prs_tags.apply_tag(inst.db, nums, [pnum], tag)
+        # the compound shown, and the others checked where the analysis measured them
+        n = prs_tags.apply_tag(inst.db, nums, [pnum], tag) if len(pnums) == 1 else prs_tags.apply_measured(inst.db, nums, pnums, tag)
     else:
-        n = prs_tags.remove_tag(inst.db, nums, [pnum], tag)
+        n = prs_tags.remove_tag(inst.db, nums, pnums, tag)
     # flask and PFP samples only: no tank runs, so no prs_calibrations_update
-    _audit(req, f"prs timeseries tag={tag} {'on' if req['apply'] else 'off'} pnum={pnum} rows={n} analyses={nums[:50]}")
+    _audit(req, f"prs timeseries tag={tag} {'on' if req['apply'] else 'off'} pnums={pnums} rows={n} analyses={nums[:50]}")
     return {'tags': _ts_prs_tags(inst, nums, pnum), 'rej': _ts_prs_rejected(inst, nums, pnum),
             'reject': int(tag_dictionary(inst).get(str(tag), ['', '', 0])[2])}
 
@@ -2447,12 +2533,14 @@ def op_tstag(req):
     apply = bool(req['apply'])
     tag = _check_tag(req['tag'], apply)
     nums = _ts_mf_nums(inst, req.get('mf_nums'))
+    every = _ts_spread(inst, nums, _ts_targets(inst, req), req.get('analyte'))     # with the other analytes checked
     host = _TagHost(inst)
     if apply:
-        host._insert_tag_for_mf_nums(nums, tag)
+        host._insert_tag_for_mf_nums(every, tag)
     else:
-        host._delete_tag_for_mf_nums(nums, tag)
-    _audit(req, f"timeseries tag={tag} {'on' if apply else 'off'} n={len(nums)} mf_nums={nums[:50]}")
+        host._delete_tag_for_mf_nums(every, tag)
+    _audit(req, f"timeseries tag={tag} {'on' if apply else 'off'} n={len(nums)} (+{len(every) - len(nums)} other analytes) "
+                f"mf_nums={nums[:50]}")
     return {'tags': _ts_tags(inst, nums), 'reject': int(tag_dictionary(inst).get(str(tag), ['', '', 0])[2])}
 
 
@@ -2465,13 +2553,14 @@ def op_tscomment(req):
         _may_write(req, 'tags')
         nums, pnum = _ts_prs(inst, req)
         comment = str(req.get('comment') or '').strip()
-        prs_tags.comment_points(inst.db, nums, [pnum], comment)
-        _audit(req, f'prs timeseries comment={comment!r} pnum={pnum} n={len(nums)}')
+        pnums = sorted({pnum} | {a['pnum'] for a in _ts_targets(inst, req) or []})
+        _prs_comment_measured(inst.db, nums, pnums, comment)
+        _audit(req, f'prs timeseries comment={comment!r} pnums={pnums} n={len(nums)}')
         return {'tags': _ts_prs_tags(inst, nums, pnum)}
     _may_write(req)
     nums = _ts_mf_nums(inst, req.get('mf_nums'))
     comment = str(req.get('comment') or '').strip()[:255] or None
-    _TagHost(inst)._save_comment_for_mf_nums(nums, comment)
+    _TagHost(inst)._save_comment_for_mf_nums(_ts_spread(inst, nums, _ts_targets(inst, req), req.get('analyte')), comment)
     _audit(req, f'timeseries comment={comment!r} n={len(nums)}')
     return {'tags': _ts_tags(inst, nums)}
 
@@ -2508,7 +2597,6 @@ OPS = {'ping': op_ping, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detr
        'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo,
        'runnote': op_runnote, 'runnotesave': op_runnotesave, 'runtype': op_runtype,
        'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel, 'prsrecalc': op_prsrecalc,
-       'prssegment': op_prssegment,
        'tsinit': op_tsinit, 'ts': op_ts, 'tstags': op_tstags, 'tstag': op_tstag, 'tscomment': op_tscomment, 'tsexport': op_tsexport,
        'tsrelstd': op_tsrelstd, 'tspreview': op_tspreview, 'tsmeans': op_tsmeans}
 

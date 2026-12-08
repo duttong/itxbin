@@ -31,6 +31,13 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
 - A job is the instrument's own ingest script: `fetch` = the daily run; `reload` = `--steps
   [update,]load,batch -s .. -e ..` (FE3 adds `export`, IE3 `eng,methods`); `recalc` = `--steps batch`.
   `logos_jobs.INSTS` lists the instruments (M4, FE3, IE3-SMO, PRS) and is read by the service too.
+- **Analyte boxes in Multi-Tag (2026-12-08):** `ld_analytes.js` (omi, shared with the Load page) draws them. Data view:
+  "Copy to" (collapsed, remembered per instrument in localStorage `ld_copyto.<inst>`, default all) replaces copying to
+  every analyte: op `copyall` takes `analytes` (display names; the one shown and M4's CFC-113 pair always come along,
+  `tag_targets()` / `LINKED_PNUMS`), copies (`update_flags_all_analytes(..., targets)`) and recalculates only those; PRS
+  "Queue N compounds" queues a recalc job of the same compounds. Timeseries: "Tags go to" (default the analyte shown,
+  `lt_tagto.<inst>`): `tstag`/`tscomment` with `analytes` also tag the same analyses' rows of the others (`_ts_spread`;
+  in situ names have no channel, so a compound means every channel; PRS: `apply_measured`). No list sent = old behaviour.
 - **Some analytes only (2026-12-08):** Recalculate and Reload show analyte checkboxes (display name, `(channel)` for
   FE3/IE3; from `hats.analyte_list` by the instrument's inst_num, `job_analytes()` in the service). The job's
   `ng_ingest_jobs.analytes` (`sql/ng_ingest_jobs_analytes.sql`; NULL = all, also when every box is checked) holds
@@ -58,14 +65,16 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (GET_LOCK: omi's service and catsdata's jobs; Recalc now refuses while it is held). DataQC takes no lock. Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
   Its Multi-Tag panel is PRS's own compact one (op init `prs_tags` = `prs_tags.panel()`; `buildPrsTagPanel()` in
-  logos_data.js): tags on the selection as chips, the S tags as one Smoothing choice, a search box, the 15 most used rows
+  logos_data.js): tags on the selection as chips, the S tags as one Smoothing choice (None, S0-S5), a search box, the 15 most used rows
   (5-year use, cached a day in the service), then every tag by section with R/I paired by letter and sub-tags folded;
   collection/selection tags hidden when no flask/PFP/test is selected. A comment on an untagged point writes tag 281.
   How PRS uses S tags (2025-26 data): one standard after an instrument event gets an S tag on ~every compound, each its own
   span (~38 compounds S5, ~32 S1; ~10 standards a day on PR2, so S5 ~ 5 days); a short S0 stretch (median ~18 h) marks a
-  break. The page draws each segment start of the compound (op replies carry `segments`, `prs_segments()`), and "All
-  compounds: New segment / S0 break" (op `prssegment`, `prs_tags.new_segment()`) tags every compound the point measured,
-  each with its usual span (`usual_spans()`: its most used S1-S5 over the past year). Copy Tags leaves S tags out and tags only the compounds each analysis measured (`prs_tags.apply_measured`).
+  break. The page draws each segment start of the compound (op replies carry `segments`, `prs_segments()`). Smoothing can
+  differ by compound (Molly, 2026-12-08), so the "All compounds: New segment / S0 break" row (op `prssegment`) was removed:
+  S tags are copied like any tag (`prs_op_copyall`: an S tag replaces the target's; Smoothing None copied = every S tag off),
+  only to the compounds checked and each analysis measured (`prs_tags.apply_measured`). `prs_tags.new_segment()` /
+  `usual_spans()` are still in Perseus_Scripts, unused.
   An S tag on a sample (tank, flask, burn) starts a segment at the next usable standard (`prs_lowess.apply_sample_tags`;
   DataQC's fetch returns standards only and smooths across it). The samples between the standards on either side are held:
   the earlier standard's value before the tag, the later one's from it (`held_curve`; on load `prs_hold_samples`, as the

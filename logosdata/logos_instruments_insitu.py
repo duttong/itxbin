@@ -961,12 +961,14 @@ class IE3_Instrument(HATS_DB_Functions):
                 m.detrend_method_num = v.detrend_method_num,
                 m.mf_method_num = v.mf_method_num"""
 
-    def update_flags_all_analytes(self, pending_adds, pending_removes=None):
+    def update_flags_all_analytes(self, pending_adds, pending_removes=None, targets=None):
         """
         Propagate reject-tag changes to all parameter rows sharing the same analysis_num.
         Overrides the base class which joins on ng_mole_fractions/ng_analysis (wrong tables for IE3).
         Both arguments map analysis_num -> set of tag_nums (adds / removals).
+        targets: [(parameter_num, channel or None)] to limit it to some analytes; None = every analyte.
         """
+        only, only_params = self._analyte_filter(targets)
         for tag_num, analysis_nums in self._pending_tags_by_tag(pending_adds).items():
             placeholders = ','.join(['%s'] * len(analysis_nums))
             sql_set = f"""
@@ -974,11 +976,11 @@ class IE3_Instrument(HATS_DB_Functions):
                     ng_insitu_mole_fraction_num,
                     tag_num
                 )
-                SELECT num, %s
-                FROM hats.ng_insitu_mole_fractions
-                WHERE analysis_num IN ({placeholders});
+                SELECT mf.num, %s
+                FROM hats.ng_insitu_mole_fractions mf
+                WHERE mf.analysis_num IN ({placeholders}){only};
             """
-            self.db.doquery(sql_set, [tag_num, *analysis_nums])
+            self.db.doquery(sql_set, [tag_num, *analysis_nums, *only_params])
 
         for tag_num, analysis_nums in self._pending_tags_by_tag(pending_removes).items():
             placeholders = ','.join(['%s'] * len(analysis_nums))
@@ -986,9 +988,9 @@ class IE3_Instrument(HATS_DB_Functions):
                 DELETE t FROM hats.ng_insitu_mole_fraction_tags t
                 JOIN hats.ng_insitu_mole_fractions mf ON t.ng_insitu_mole_fraction_num = mf.num
                 WHERE t.tag_num = %s
-                AND mf.analysis_num IN ({placeholders});
+                AND mf.analysis_num IN ({placeholders}){only};
             """
-            self.db.doquery(sql_del, [tag_num, *analysis_nums])
+            self.db.doquery(sql_del, [tag_num, *analysis_nums, *only_params])
 
     @staticmethod
     def _scale_simple_fill_coef0(fills, date):
