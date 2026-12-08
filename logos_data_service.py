@@ -36,6 +36,7 @@ writes must require a role here too.
     {"op": "runnotesave", "inst": "m4", "run": "...", "notes": "text"}   (empty removes them)
     {"op": "jobs", "inst": "m4"} | {"op": "jobs", "num": 12}            Load page jobs (hats.ng_ingest_jobs)
     {"op": "jobqueue", "inst": "fe3", "action": "reload", "start": "2026-10-01", "end": "2026-10-31", "update_gcwerks": false}
+    {"op": "jobqueue", "inst": "ie3-smo", "action": "recalc", "start": "2026-11-01", "analytes": ["22:b", "114:c"]}   some analytes
     {"op": "jobqueue", "inst": "brw", "action": "means", "pnum": 22}  in situ monthly means of one analyte (no pnum: all)
     {"op": "jobcancel", "inst": "fe3", "num": 12}
 
@@ -2032,15 +2033,87 @@ JOB_TABLE = logos_jobs.TABLE
 JOB_COLUMNS = ('num', 'inst', 'action', 'start_time', 'end_time', 'update_gcwerks', 'status', 'requested_by',
                'requested_at', 'started_at', 'finished_at', 'worker', 'command')
 JOB_LOG_TAIL = 6000        # characters of log in a list reply; one job's full log comes with 'num'
+# Analytes recalculated together whatever is asked (the batch does them as one): checking one on the page checks all.
+JOB_LINKED_ANALYTES = {'m4': [['32', '178']]}       # CFC-113 and CFC-113a, deconvolved as a pair
+_job_analytes = {}            # Load page instrument id -> its analyte checkboxes (hats.analyte_list rarely changes)
+_job_has_analytes = None      # whether hats.ng_ingest_jobs has the analytes column yet (sql/ng_ingest_jobs_analytes.sql)
 
 
 def _jobs_db():
     return instrument_for('m4').db
 
 
+def _jobs_analytes_column(db):
+    """Whether the jobs table has `analytes` (added 2026-12); until it does, jobs are for every analyte."""
+    global _job_has_analytes
+    if not _job_has_analytes:
+        try:
+            _job_has_analytes = bool(db.doquery(f"SHOW COLUMNS FROM {JOB_TABLE} LIKE 'analytes'"))
+        except Exception:
+            _job_has_analytes = False
+    return _job_has_analytes
+
+
+def _job_columns(db):
+    return JOB_COLUMNS + (('analytes',) if _jobs_analytes_column(db) else ())
+
+
+def job_analytes(inst):
+    """A Load page instrument's analyte checkboxes, by display name: [{'v': '22:b', 'label': 'CFC12 (b)'}], the channel
+    shown and sent where analyte_list has one (FE3, IE3).  v is what the job's analytes list and the batch's -p take."""
+    if inst not in _job_analytes:
+        rows = _jobs_db().doquery('SELECT param_num, channel, display_name FROM hats.analyte_list WHERE inst_num = %s',
+                                  [logos_jobs.INSTS[inst]['inst_num']]) or []
+        out, seen = [], set()
+        for r in rows:
+            ch = str(r.get('channel') or '').strip().lower()
+            ch = '' if ch in ('', '0') else ch
+            v = f"{int(r['param_num'])}:{ch}" if ch else str(int(r['param_num']))
+            if v in seen:
+                continue
+            seen.add(v)
+            name = str(r.get('display_name') or r['param_num'])
+            out.append({'v': v, 'label': f'{name} ({ch})' if ch else name, 'pnum': int(r['param_num'])})
+        out.sort(key=lambda a: (a['label'].lower(), a['v']))
+        _job_analytes[inst] = out
+    return _job_analytes[inst]
+
+
+def _job_analyte_actions(cfg):
+    """The actions of a Load instrument whose steps take an analyte list (the recalculating step)."""
+    acts = []
+    for a in cfg.get('actions', ('fetch', 'reload', 'recalc')):
+        steps = cfg.get('recalc', ['batch']) if a == 'recalc' else cfg['reload'] if a == 'reload' else []
+        if set(steps) & logos_jobs.ANALYTE_STEPS:
+            acts.append(a)
+    return acts
+
+
+def _job_analyte_list(inst, picked):
+    """The page's checked analytes -> the job's analytes text, or None for every analyte (all checked, or none sent).
+    Linked analytes (M4's CFC-113 pair) come along together."""
+    if picked in (None, '', []):
+        return None
+    if isinstance(picked, str):
+        picked = picked.split(',')
+    known = [a['v'] for a in job_analytes(inst)]
+    want = {str(v).strip().lower() for v in picked if str(v).strip()}
+    bad = sorted(want - set(known))
+    if bad:
+        raise ValueError(f"not {inst} analytes: {', '.join(bad)}")
+    for group in JOB_LINKED_ANALYTES.get(inst, []):
+        if want & set(group):
+            want |= set(group) & set(known)
+    if not want:
+        raise ValueError('check at least one analyte')
+    if want == set(known):
+        return None
+    return ','.join(v for v in known if v in want)
+
+
 def _job_json(r, full_log=False):
     out = {}
-    for k in JOB_COLUMNS:
+    for k in JOB_COLUMNS + ('analytes',):
         v = r.get(k)
         out[k] = pd.Timestamp(v).strftime('%Y-%m-%d %H:%M:%S') if hasattr(v, 'year') else v
     log = r.get('log') or ''
@@ -2054,7 +2127,7 @@ def _job_json(r, full_log=False):
 def op_jobs(req):
     """Recent Load jobs, newest first (an instrument's, with 'inst'), or one job with its whole log ('num')."""
     db = _jobs_db()
-    cols = ', '.join(JOB_COLUMNS) + ', log'
+    cols = ', '.join(_job_columns(db)) + ', log'
     try:
         if req.get('num') is not None:
             rows = db.doquery(f'SELECT {cols} FROM {JOB_TABLE} WHERE num = %s', [int(req['num'])]) or []
@@ -2069,9 +2142,16 @@ def op_jobs(req):
             return {'jobs': [], 'missing_table': True}
         raise
     now = logos_dates.now_utc()
-    return {'jobs': [_job_json(r) for r in rows], 'now': logos_dates.sql(now),
+    analytes = {}
+    for k in ([req['inst']] if req.get('inst') in logos_jobs.INSTS else []) + list(req.get('analytes_for') or []):
+        if k in logos_jobs.INSTS and k not in analytes:
+            analytes[k] = job_analytes(k)
+    return {'jobs': [_job_json(r) for r in rows], 'now': logos_dates.sql(now), 'analytes': analytes,
             'insts': {k: {'inst_num': v['inst_num'], 'reload_steps': v['reload'], 'fetch': v.get('fetch'),
-                          'actions': list(v.get('actions', ('fetch', 'reload', 'recalc'))), 'open_end': bool(v.get('open_end'))}
+                          'actions': list(v.get('actions', ('fetch', 'reload', 'recalc'))), 'open_end': bool(v.get('open_end')),
+                          # the analyte checkboxes, for the actions that take them (none until the column exists)
+                          'analyte_actions': _job_analyte_actions(v) if _jobs_analytes_column(db) else [],
+                          'linked': JOB_LINKED_ANALYTES.get(k, [])}
                       for k, v in logos_jobs.INSTS.items()},
             'default_start': logos_dates.sql(logos_dates.default_start(now))}
 
@@ -2110,19 +2190,32 @@ def op_jobqueue(req):
             pnum = int(req['pnum'])
             if pnum not in {int(p) for p in instrument_for(inst).analytes.values()}:
                 raise ValueError(f'parameter {pnum} is not a PRS analyte')
-    job = {'inst': inst, 'action': action, 'start_time': start, 'end_time': end, 'update_gcwerks': upd,
-           'parameter_num': pnum}
-    logos_jobs.plan(job)       # the same check the worker makes, so a bad job never reaches the queue
     db = _jobs_db()
+    # Some analytes only (the page's checkboxes): for the actions whose recalculating step takes them
+    analytes = None
+    if req.get('analytes') not in (None, '', []):
+        if action not in _job_analyte_actions(logos_jobs.INSTS[inst]):
+            raise ValueError(f'a {inst} {action} job is for every analyte')
+        if not _jobs_analytes_column(db):
+            raise ValueError(f'{JOB_TABLE} has no analytes column yet (itxbin sql/ng_ingest_jobs_analytes.sql): '
+                             'queue the job for every analyte, or ask for the column')
+        analytes = _job_analyte_list(inst, req['analytes'])
+    job = {'inst': inst, 'action': action, 'start_time': start, 'end_time': end, 'update_gcwerks': upd,
+           'parameter_num': pnum, 'analytes': analytes}
+    logos_jobs.plan(job)       # the same check the worker makes, so a bad job never reaches the queue
+    has_col = _jobs_analytes_column(db)
     busy = db.doquery(f"SELECT num FROM {JOB_TABLE} WHERE inst = %s AND status = 'queued' AND action = %s "
-                      'AND start_time <=> %s AND end_time <=> %s AND update_gcwerks = %s AND parameter_num <=> %s',
-                      [inst, action, logos_dates.sql(start), logos_dates.sql(end), upd, pnum]) or []
+                      'AND start_time <=> %s AND end_time <=> %s AND update_gcwerks = %s AND parameter_num <=> %s'
+                      + (' AND analytes <=> %s' if has_col else ''),
+                      [inst, action, logos_dates.sql(start), logos_dates.sql(end), upd, pnum]
+                      + ([analytes] if has_col else [])) or []
     if busy:
         return {'queued': int(busy[0]['num']), 'duplicate': True}
     db.doquery(f'INSERT INTO {JOB_TABLE} (inst, inst_num, action, start_time, end_time, update_gcwerks, parameter_num, '
-               'requested_by, requested_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, UTC_TIMESTAMP())',
-               [inst, logos_jobs.INSTS[inst]['inst_num'], action, logos_dates.sql(start), logos_dates.sql(end), upd, pnum,
-                str(req.get('user') or '')[:64]])
+               + ('analytes, ' if has_col else '') + 'requested_by, requested_at) VALUES (%s, %s, %s, %s, %s, %s, %s, '
+               + ('%s, ' if has_col else '') + '%s, UTC_TIMESTAMP())',
+               [inst, logos_jobs.INSTS[inst]['inst_num'], action, logos_dates.sql(start), logos_dates.sql(end), upd, pnum]
+               + ([analytes] if has_col else []) + [str(req.get('user') or '')[:64]])
     user = str(req.get('user') or '')[:64]
     rows = db.doquery(f'SELECT num, inst, action FROM {JOB_TABLE} WHERE requested_by = %s ORDER BY num DESC LIMIT 1', [user]) or []
     # As _queue_means: an ENUM inst column without this instrument (pr1 was added after m4, fe3, ie3-smo) stores '' with no
@@ -2131,7 +2224,7 @@ def op_jobqueue(req):
         got = f"inst={rows[0]['inst']!r} action={rows[0]['action']!r}" if rows else 'no row'
         raise ValueError(f"{JOB_TABLE} did not store the job as asked ({got}): add {inst!r} to its inst column if it is an ENUM")
     _audit(req, f"job {rows[0]['num']} {action} {logos_dates.sql(start)}..{logos_dates.sql(end)} update={upd}"
-                + (f' pnum={pnum}' if pnum else ''))
+                + (f' pnum={pnum}' if pnum else '') + (f' analytes={analytes}' if analytes else ''))
     return {'queued': int(rows[0]['num'])}
 
 

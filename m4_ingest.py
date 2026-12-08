@@ -115,7 +115,7 @@ def sync_gspc(gspc_dir: Path, incoming: Path, threshold: datetime.date):
 STEPS = ("sync", "import", "update", "load", "batch")
 
 
-def run_commands(gcd: Path, yymm: str, range_args: list[str], steps: set):
+def run_commands(gcd: Path, yymm: str, range_args: list[str], steps: set, params: str = "all"):
     """
     Run the series of gcwerks and itxbin commands against the INCOMING directory.
 
@@ -128,6 +128,7 @@ def run_commands(gcd: Path, yymm: str, range_args: list[str], steps: set):
 
     range_args (-s/-e or --all) go to the loader and the batch, so both cover the same range.
     steps: which of import, update, load, batch to run (sync is done by main).
+    params: the batch step's -p (default all; the LOGOS Load page sends a list).
     """
     cmds = [
         ("import", ["/hats/gc/gcwerks-3/bin/gcimport",    "-gcdir", str(gcd)]),
@@ -136,7 +137,7 @@ def run_commands(gcd: Path, yymm: str, range_args: list[str], steps: set):
         ("update", ["/hats/gc/gcwerks-3/bin/gcupdate",    "-gcdir", str(gcd), yymm]),
         ("update", ["/hats/gc/gcwerks-3/bin/gccalc",      "-gcdir", str(gcd)]),
         ("load",   ["/hats/gc/itxbin/m4_gcwerks2db.py",   "-x", "--flagged", *range_args]),
-        ("batch",  ["/hats/gc/itxbin/m4_batch.py",        "-p", "all", "-i", *range_args]),
+        ("batch",  ["/hats/gc/itxbin/m4_batch.py",        "-p", params, "-i", *range_args]),
     ]
     for step, cmd in cmds:
         if step not in steps:
@@ -160,17 +161,20 @@ def main():
                         help="Source GSPC dir (default: /hats/gc/m4/MassHunter/GCMS/M4 GSPC Files)")
     logos_dates.add_range_args(parser)
     ingest_common.add_steps_arg(parser, STEPS, STEPS)
+    ingest_common.add_params_arg(parser)
     args = parser.parse_args()
     try:
         start, end = logos_dates.resolve(args)
         steps = ingest_common.parse_steps(args.steps, STEPS)
+        ingest_common.parse_params(args.params)
     except ValueError as e:
         parser.error(str(e))
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s: %(message)s")
     logging.info(f"M4 ingest: steps {','.join(s for s in STEPS if s in steps)}; "
-                 f"range {'all' if args.all else f'{start} to {end}'}")
+                 f"range {'all' if args.all else f'{start} to {end}'}"
+                 + (f"; analytes {args.params}" if args.params != "all" else ""))
     lock = logos_lock.acquire("m4", log=logging.info)      # held until exit
 
     today = datetime.date.today()
@@ -187,7 +191,7 @@ def main():
         args.incoming.mkdir(parents=True, exist_ok=True)
         sync_raw(args.raw, args.incoming, threshold)
         sync_gspc(args.gspc, args.incoming, threshold)
-    run_commands('/hats/gc/m4', yymm, range_args, steps)
+    run_commands('/hats/gc/m4', yymm, range_args, steps, args.params)
     if "sync" in steps:
         # remove older directories/files
         clean_incoming(args.incoming, threshold)

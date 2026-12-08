@@ -41,8 +41,43 @@ class MeansJobPlanTest(TestCase):
         self.assertEqual(argv[2:], ['--steps', 'batch', '-s', '2026-10-01 00:00:00'])
 
 
+class AnalyteListTest(TestCase):
+    """The Load page's analyte checkboxes: 'analytes' goes to the ingest script as -p (its batch step)."""
+
+    def test_recalc_with_channels(self):
+        argv, what = logos_jobs.plan({'inst': 'ie3-smo', 'action': 'recalc', 'start_time': '2026-11-01',
+                                      'analytes': '22:B, 114:c,22:b'})
+        self.assertEqual(argv[2:], ['--site', 'smo', '--steps', 'batch', '-s', '2026-11-01 00:00:00', '-p', '22:b,114:c'])
+        self.assertIn('2 analytes', what)
+
+    def test_reload_after_the_range(self):
+        argv, _ = logos_jobs.plan({'inst': 'm4', 'action': 'reload', 'start_time': '2026-10-01',
+                                   'end_time': '2026-10-31 23:59:59', 'analytes': '29,32'})
+        self.assertEqual(argv[2:], ['--steps', 'load,batch', '-s', '2026-10-01 00:00:00', '-e', '2026-10-31 23:59:59',
+                                    '-p', '29,32'])
+
+    def test_none_is_every_analyte(self):
+        for a in (None, ''):
+            argv, _ = logos_jobs.plan({'inst': 'fe3', 'action': 'recalc', 'start_time': '2026-10-01', 'analytes': a})
+            self.assertNotIn('-p', argv)
+
+    def test_bad_lists(self):
+        for a in ('cfc12', '22:b1', '0', 'all', ','):
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                logos_jobs.plan({'inst': 'fe3', 'action': 'recalc', 'start_time': '2026-10-01', 'analytes': a})
+
+
+class ParseParamsTest(TestCase):
+    def test_forms(self):
+        import ingest_common as ic
+        self.assertIsNone(ic.parse_params('ALL'))
+        self.assertEqual(ic.parse_params('29'), [(29, None)])
+        self.assertEqual(ic.parse_params('29, 22:B,29'), [(29, None), (22, 'b')])
+        self.assertEqual(ic.parse_params('5:cc'), [(5, 'cc')])
+
+
 class PRSJobPlanTest(TestCase):
-    """PRS (page id pr1): prs_ingest.py exports from GCwerks and loads the legacy hats tables; no recalc."""
+    """PRS (page id pr1): prs_ingest.py exports from GCwerks and loads the legacy hats tables; recalc = prs_recalc.py."""
 
     def test_fetch_is_the_daily_ingest(self):
         argv, _ = logos_jobs.plan({'inst': 'pr1', 'action': 'fetch'})
@@ -55,9 +90,20 @@ class PRSJobPlanTest(TestCase):
         self.assertEqual(argv[2:], ['--steps', 'update,export,load', '-s', '2026-10-01 00:00:00',
                                     '-e', '2026-10-31 23:59:59'])
 
-    def test_no_recalc(self):
-        with self.assertRaisesRegex(ValueError, 'no recalc'):
-            logos_jobs.plan({'inst': 'pr1', 'action': 'recalc', 'start_time': '2026-10-01'})
+    def test_recalc(self):
+        argv, _ = logos_jobs.plan({'inst': 'pr1', 'action': 'recalc', 'start_time': '2026-10-01'})
+        self.assertEqual(argv[2:], ['--steps', 'recalc', '-s', '2026-10-01 00:00:00'])
+
+    def test_recalc_some_compounds(self):
+        # the older single parameter_num, and the Load page's analytes list
+        for job, p in (({'parameter_num': 29}, '29'), ({'analytes': '29,30'}, '29,30')):
+            with self.subTest(job=job):
+                argv, _ = logos_jobs.plan({'inst': 'pr1', 'action': 'recalc', 'start_time': '2026-10-01', **job})
+                self.assertEqual(argv[-2:], ['-p', p])
+
+    def test_reload_takes_no_analytes(self):
+        with self.assertRaisesRegex(ValueError, 'no step that takes analytes'):
+            logos_jobs.plan({'inst': 'pr1', 'action': 'reload', 'start_time': '2026-10-01', 'analytes': '29'})
 
     def test_steps_are_prs_ingest_steps(self):
         import prs_ingest

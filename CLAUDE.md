@@ -31,6 +31,14 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
 - A job is the instrument's own ingest script: `fetch` = the daily run; `reload` = `--steps
   [update,]load,batch -s .. -e ..` (FE3 adds `export`, IE3 `eng,methods`); `recalc` = `--steps batch`.
   `logos_jobs.INSTS` lists the instruments (M4, FE3, IE3-SMO, PRS) and is read by the service too.
+- **Some analytes only (2026-12-08):** Recalculate and Reload show analyte checkboxes (display name, `(channel)` for
+  FE3/IE3; from `hats.analyte_list` by the instrument's inst_num, `job_analytes()` in the service). The job's
+  `ng_ingest_jobs.analytes` (`sql/ng_ingest_jobs_analytes.sql`; NULL = all, also when every box is checked) holds
+  `29,32` or `22:b,114:c`; logos_jobs passes it as the ingest's `-p`, which only the batch step (PRS: recalc, one
+  `prs_recalc.py` per compound) takes, so a reload still loads everything. The batch scripts take the same list
+  (`ingest_common.parse_params()`; a pnum without channel = every channel it has). M4's CFC-113/113a are linked
+  (`JOB_LINKED_ANALYTES`): one checks both. PRS reload has no checkboxes (no recalc step). The service checks
+  for the column, so the page shows no checkboxes until the DDL is run.
 - PRS (page id `pr1`, the lds/logos_integ id; Perseus PR1 58 + PR2 238) is in the Data view **read only**, as the
   desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
   (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from

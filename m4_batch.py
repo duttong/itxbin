@@ -11,6 +11,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 from datetime import datetime, timedelta
 import time
 
+import ingest_common
 import logos_dates
 from logos_instruments import M4_Instrument
 
@@ -23,7 +24,7 @@ def main():
         '-p', '--parameter-num',
         type=str,  # Change to str to allow "all"
         required=True,
-        help="Parameter number or 'all' to process all analytes"
+        help="Parameter number, a comma list of them, or 'all' to process all analytes"
     )
     logos_dates.add_range_args(parser, ('--start-date',), ('--end-date',))
     parser.add_argument(
@@ -51,13 +52,22 @@ def main():
 
     CFC113_PAIR = {32, 178}  # handled together via deconvolution
 
-    if args.parameter_num.lower() == "all":
-        # Process all analytes, skipping the CFC-113/113a pair
-        for analyte_name, pnum in m4.analytes.items():
-            pnum = int(pnum)
+    try:
+        wanted = ingest_common.parse_params(args.parameter_num)
+    except ValueError as e:
+        parser.error(str(e))
+
+    if wanted is None or len(wanted) > 1:
+        # Every analyte, or a list of them (the LOGOS Load page): CFC-113 and CFC-113a once, together, at the end
+        pnums = ([int(p) for p in m4.analytes.values()] if wanted is None else [p for p, _ in wanted])
+        inv = {int(v): k for k, v in m4.analytes.items()}
+        unknown = [p for p in pnums if p not in inv]
+        if unknown:
+            parser.error(f"not M4 analytes: {', '.join(map(str, unknown))}")
+        for pnum in dict.fromkeys(pnums):
             if pnum in CFC113_PAIR:
                 continue
-            print(f"Processing analyte: {analyte_name} (Parameter {pnum})")
+            print(f"Processing analyte: {inv[pnum]} (Parameter {pnum})")
             df = m4.load_data(
                 pnum=pnum,
                 start_date=args.start_date,
@@ -70,22 +80,24 @@ def main():
                 m4.upsert_mole_fractions(df)
                 m4.upsert_calibrations(df, pnum)
 
-        # CFC-113 and CFC-113a require joint deconvolution
-        print("Processing CFC-113 (32) and CFC-113a (178) pair via deconvolution")
-        df_pair = m4.load_data_cfc113a(
-            start_date=args.start_date,
-            end_date=args.end_date
-        )
-        if not df_pair.empty:
-            df_pair = m4.calc_mole_fraction_cfc113a(df_pair)
-            if args.insert:
-                m4.upsert_cfc113a_pair(df_pair)
-                m4.upsert_cfc113a_calibrations(df_pair)
+        if CFC113_PAIR & set(pnums):
+            # CFC-113 and CFC-113a require joint deconvolution
+            print("Processing CFC-113 (32) and CFC-113a (178) pair via deconvolution")
+            df_pair = m4.load_data_cfc113a(
+                start_date=args.start_date,
+                end_date=args.end_date
+            )
+            if not df_pair.empty:
+                df_pair = m4.calc_mole_fraction_cfc113a(df_pair)
+                if args.insert:
+                    m4.upsert_cfc113a_pair(df_pair)
+                    m4.upsert_cfc113a_calibrations(df_pair)
 
-        print(f"Processing complete for all analytes. Total time: {time.time() - t0:.2f} seconds")
+        print(f"Processing complete for {'all analytes' if wanted is None else f'{len(pnums)} analytes'}. "
+              f"Total time: {time.time() - t0:.2f} seconds")
         return
     else:
-        pnum = int(args.parameter_num)
+        pnum = wanted[0][0]
 
         # CFC-113 or CFC-113a: use joint deconvolution
         if pnum in CFC113_PAIR:

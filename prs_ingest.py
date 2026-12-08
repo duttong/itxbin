@@ -4,7 +4,7 @@
     prs_ingest.py                    # the default window: from the start of last month to now
     prs_ingest.py -s 2603            # from March 2026
     prs_ingest.py --steps update,export,load -s 2610
-    prs_ingest.py --steps recalc -s 2611 -e 2611 [-p 29]
+    prs_ingest.py --steps recalc -s 2611 -e 2611 [-p 29[,30,...]]
 
 The steps run the Perseus_Scripts tools (github duttong/Perseus_Scripts, deployed next to this script
 as Perseus_Scripts/), which write the legacy PRS tables only: hats.analysis, hats.raw_data,
@@ -16,7 +16,7 @@ recalc step.
   export   pr1_export.py YYMM [-e END]: gcexport of every analyte to /hats/gc/pr1/results/data_<analyte>.csv,
            from the start's month (to END with gcexport -maxdate)
   load     pr1_gcwerks2db.py START [-e END]: those files into the hats tables (upserts), the exact range
-  recalc   prs_recalc.py -s START [-e END] [-p PNUM] -i: DataQC's Recalc in Python (Lowess of the standards into
+  recalc   prs_recalc.py -s START [-e END] [-p PNUM] -i (once per -p parameter_num): DataQC's Recalc in Python (Lowess of the standards into
            hats.interp_std_response, then prs_calc_mole_fractions); not in the daily set (PRS still runs on DataQC)
 
 An end in the past is passed on (-e, inclusive); a range ending now runs to the newest data, as the daily
@@ -52,9 +52,10 @@ def prs_script(name):
     return [sys.executable, str(path)]
 
 
-def commands(steps, start, end, update_yymm, pnum=None):
+def commands(steps, start, end, update_yymm, pnums=None):
     """The (step, argv) list for the steps asked, in run order.  start, end: the range (Timestamps; end None
-    = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier)."""
+    = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier);
+    pnums: the parameter_nums the recalc step does, one prs_recalc.py run each (None = all in one run)."""
     until = ["-e", logos_dates.sql(end)] if end is not None else []
     cmds = []
     if "update" in steps:
@@ -68,8 +69,9 @@ def commands(steps, start, end, update_yymm, pnum=None):
         cmds.append(("load", prs_script("pr1_gcwerks2db.py") + [first] + until))
     if "recalc" in steps:
         # this run holds the 'pr1' lock already
-        cmds.append(("recalc", prs_script("prs_recalc.py") + ["-s", logos_dates.sql(start)] + until
-                     + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
+        for pnum in (pnums or [None]):
+            cmds.append(("recalc", prs_script("prs_recalc.py") + ["-s", logos_dates.sql(start)] + until
+                         + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
     return cmds
 
 
@@ -77,19 +79,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     logos_dates.add_range_args(parser)
     ingest_common.add_steps_arg(parser, STEPS, DAILY)
-    parser.add_argument("-p", "--pnum", type=int, help="recalc step: one parameter_num (default all)")
+    parser.add_argument("-p", "--pnum", default="all", metavar="LIST",
+                        help="recalc step: parameter_nums, comma separated (default all)")
     args = parser.parse_args()
     try:
         start, end = logos_dates.resolve(args, inst_start=PRS_START)
         steps = ingest_common.parse_steps(args.steps, STEPS)
+        wanted = ingest_common.parse_params(args.pnum)
     except ValueError as e:
         parser.error(str(e))
+    pnums = None if wanted is None else list(dict.fromkeys(p for p, _ in wanted))
     start = start if start is not None else logos_dates.parse_start(PRS_START)
     # An end at (or within a minute of) now means the newest data: no -e, so a chromatogram still running is left out
     end = end if end < logos_dates.now_utc() - pd.Timedelta(minutes=1) else None
     print(f"PRS ingest: steps {','.join(s for s in STEPS if s in steps)}; "
           f"range {start} to {end if end is not None else 'the newest data'}", flush=True)
-    cmds = commands(steps, start, end, ingest_common.gcupdate_yymm(GC_DIR, start, False), args.pnum)
+    cmds = commands(steps, start, end, ingest_common.gcupdate_yymm(GC_DIR, start, False), pnums)
     lock = logos_lock.acquire(LOCK)      # held until exit
     for _step, cmd in cmds:
         print("Running: " + " ".join(cmd), flush=True)

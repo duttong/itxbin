@@ -42,6 +42,8 @@ def ingest(
     past_days: int = typer.Option(2, "--past-days", help="Number of recent days to import (default: 2)."),
     steps_opt: str = typer.Option(",".join(DAILY), "--steps",
                                   help=f"steps to run, comma separated, from: {', '.join(STEPS)}"),
+    params: str = typer.Option("all", "-p", "--params",
+                               help="batch step: 'all', or pnum[:channel] comma separated (e.g. 22:b,114:c)"),
 ):
     """Import IE3 chromatograms then load results into the database.
 
@@ -53,11 +55,13 @@ def ingest(
     try:
         t0, t1 = logos_dates.resolve(start=start, end=end, all_data=all_data, year=year)
         steps = ingest_common.parse_steps(steps_opt, STEPS)
+        ingest_common.parse_params(params)
     except ValueError as e:
         raise typer.BadParameter(str(e))
     range_args = ["--all"] if all_data else logos_dates.range_cli_args(t0, t1)
     typer.secho(f"IE3 {site.upper()} ingest: steps {','.join(x for x in STEPS if x in steps)}; "
-                f"range {'all' if all_data else f'{t0} to {t1}'}", fg=typer.colors.BLUE)
+                f"range {'all' if all_data else f'{t0} to {t1}'}"
+                + (f"; analytes {params}" if params != "all" else ""), fg=typer.colors.BLUE)
     lock = logos_lock.acquire(f"ie3-{site}", log=lambda m: typer.secho(m, fg=typer.colors.YELLOW))   # held until exit
 
     if "import" in steps:
@@ -106,8 +110,8 @@ def ingest(
         _run([str(bin_dir / "ie3_resp_correction.py"), "--new-only", "-i"], warn=True)
 
     if "batch" in steps:
-        # 6. Recalculate and write mole fractions for all analytes
-        _run([str(bin_dir / "ie3_batch.py"), "--site", site, "-p", "all", "-i", "--fits", *range_args])
+        # 6. Recalculate and write mole fractions (all analytes, or the -p list)
+        _run([str(bin_dir / "ie3_batch.py"), "--site", site, "-p", params, "-i", "--fits", *range_args])
 
     typer.secho("Ingest complete.", fg=typer.colors.GREEN, bold=True)
 

@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 
 
+import ingest_common
 import logos_dates
 from logos_instruments import FE3_Instrument
 
@@ -60,7 +61,7 @@ class FE3_batch(FE3_Instrument):
             '-p', '--parameter-num',
             type=str,  # Change to str to allow "all"
             required=True,
-            help="Parameter number or 'all' to process all analytes"
+            help="Parameter number, 'all', or a comma list of pnum[:channel] (e.g. 22:c,114:a)"
         )
         parser.add_argument(
             '-c', '--channel',
@@ -83,28 +84,47 @@ class FE3_batch(FE3_Instrument):
         args.start_date, args.end_date = logos_dates.sql(start), logos_dates.sql(end)
         print(f"Range: {args.start_date} to {args.end_date}")
 
-        if args.parameter_num.lower() == "all":
-            # Process all analytes
+        try:
+            wanted = ingest_common.parse_params(args.parameter_num)
+        except ValueError as e:
+            parser.error(str(e))
+
+        if wanted is None or len(wanted) > 1:
+            # Every analyte, or a list of them (pnum:channel, from the LOGOS Load page)
             sql = f"SELECT param_num, channel, display_name FROM hats.analyte_list WHERE inst_num = {self.inst_num};"
             adf = pd.DataFrame(self.doquery(sql))
-            for r in adf.itertuples(index=False):
-                pnum = int(r.param_num)
-                ch = r.channel
-                gas = r.display_name
+            names = {(int(r.param_num), r.channel): r.display_name for r in adf.itertuples(index=False)}
+            if wanted is None:
+                todo = list(names)
+            else:
+                todo = []
+                for pnum, ch in wanted:
+                    ch = ch or args.channel
+                    if ch is None:
+                        todo += [k for k in names if k[0] == pnum]       # every channel the analyte has
+                    else:
+                        todo.append((pnum, ch))
+                unknown = [f"{p}:{c}" if c else str(p) for p, c in wanted
+                           if not any(k[0] == p and (c is None or k[1] == c) for k in names)]
+                if unknown:
+                    parser.error(f"not FE3 analytes: {', '.join(unknown)}")
+            for pnum, ch in dict.fromkeys(todo):
+                gas = names.get((pnum, ch), pnum)
                 print(f"Processing analyte: {gas} (Parameter {pnum} channel {ch})")
-                
+
                 df = self.update_runs(pnum, channel=ch, start_date=args.start_date, end_date=args.end_date)
                 if args.insert and not df.empty:
                     self.upsert_mole_fractions(df)
                     self.upsert_calibrations(df, pnum)
 
-            print(f"Processing complete for all analytes. Total time: {time.time() - self.t0:.2f} seconds")
+            print(f"Processing complete for {'all analytes' if wanted is None else f'{len(todo)} analytes'}. "
+                  f"Total time: {time.time() - self.t0:.2f} seconds")
         else:
             # Process a single parameter
-            pnum = int(args.parameter_num)
+            pnum = wanted[0][0]
             gas = self.analytes_inv[pnum]
-            ch = args.channel
-            
+            ch = wanted[0][1] or args.channel
+
             df = self.update_runs(pnum, channel=ch, start_date=args.start_date, end_date=args.end_date)
             #sub = df[['analysis_num', 'run_time', 'analysis_datetime', 'port_info', 'mole_fraction', 'coef0', 'coef1', 'coef2']]
             #print(sub.loc[sub['run_time'] == '2023-11-02 15:13:59'])

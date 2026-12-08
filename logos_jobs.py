@@ -9,10 +9,14 @@ the row. It loops until nothing is claimable, then exits.
 A job runs the instrument's own ingest script, the one cron runs daily, with a range and steps:
 
   fetch    <inst>_ingest.py                                   the daily run, now
-  reload   <inst>_ingest.py --steps [update,]load,batch -s START [-e END]   (FE3 adds export, IE3 eng
+  reload   <inst>_ingest.py --steps [update,]load,batch -s START [-e END] [-p LIST]   (FE3 adds export, IE3 eng
            and methods; update = gcupdate + gccalc first, when the job asks for it)
-  recalc   <inst>_ingest.py --steps batch -s START [-e END]   (PRS: prs_ingest.py --steps recalc [-p PNUM], DataQC's
-           Recalc in Python, from the Data view's Multi-Tag; rw on pr1)
+  recalc   <inst>_ingest.py --steps batch -s START [-e END] [-p LIST]   (PRS: prs_ingest.py --steps recalc [-p LIST],
+           DataQC's Recalc in Python; rw on pr1)
+
+-p LIST is the job's `analytes` (the Load page's analyte checkboxes; NULL = all): parameter_nums, comma separated,
+with :channel for FE3 and IE3 (22:b,114:c). Only the batch (PRS: recalc) step takes it; a reload still loads
+every analyte.
   means    insitu_monthly_means_batch.py <ie3 | cats SITE> [-p PNUM] -i   (IE3 and CATS: the whole
            history of one analyte, or of all of them, from the Data page's Update monthly means)
 
@@ -24,6 +28,7 @@ and tags, and one running per instrument (the queue's rule) is enough.
   logos_jobs.py --dry-run           # show the command for the next claimable job; write nothing
   logos_jobs.py --dry-run --job-json '{"inst":"fe3","action":"reload","start_time":"2026-10-01","end_time":"2026-10-31 23:59:59"}'
   logos_jobs.py --dry-run --job-json '{"inst":"brw","action":"means","parameter_num":22}'
+  logos_jobs.py --dry-run --job-json '{"inst":"ie3-smo","action":"recalc","start_time":"2026-11-01","analytes":"22:b,114:c"}'
 """
 
 import argparse
@@ -37,6 +42,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+
+import ingest_common
 
 BIN_DIR = Path(__file__).resolve().parent
 TABLE = "hats.ng_ingest_jobs"
@@ -68,6 +75,8 @@ MEANS_INSTS = {
     "spo":      dict(inst_num=244, args=["cats", "spo"]),
 }
 ACTIONS = ("fetch", "reload", "recalc", "means")
+# The ingest steps a list of analytes (-p) limits: the mole fraction recalculation.  Other steps do every analyte.
+ANALYTE_STEPS = {"batch", "recalc"}
 
 
 def say(msg):
@@ -143,10 +152,27 @@ def plan(job):
     argv += ["--steps", ",".join(steps), "-s", f"{start:%Y-%m-%d %H:%M:%S}"]
     if end is not None and end < now:
         argv += ["-e", f"{end:%Y-%m-%d %H:%M:%S}"]
+    # Some analytes only: 'analytes' (the Load page's checkboxes, '29,32' or '22:b,114:c'), or PRS's older single
+    # parameter_num.  They go to the step that recalculates (batch, PRS recalc) as -p; no value = every analyte.
+    analytes = job.get("analytes") or None
     pnum = job.get("parameter_num")
-    if action == "recalc" and "recalc" in steps and pnum not in (None, "", 0):
-        argv += ["-p", str(int(pnum))]
-    return argv, f"{action}{f' parameter {int(pnum)}' if action == 'recalc' and 'recalc' in steps and pnum not in (None, '', 0) else ''} {start:%Y-%m-%d %H:%M} to {f'{end:%Y-%m-%d %H:%M}' if end is not None and end < now else 'now'}"
+    if not analytes and action == "recalc" and pnum not in (None, "", 0):
+        analytes = str(int(pnum))
+    what = ""
+    if analytes:
+        if not set(steps) & ANALYTE_STEPS:
+            raise ValueError(f"a {job['inst']} {action} has no step that takes analytes")
+        wanted = ingest_common.parse_params(analytes)
+        if wanted is None:
+            raise ValueError("give the analytes, or none for every analyte")
+        argv += ["-p", params_text(wanted)]
+        what = f" parameter {wanted[0][0]}" if len(wanted) == 1 and wanted[0][1] is None else f" {len(wanted)} analytes"
+    return argv, f"{action}{what} {start:%Y-%m-%d %H:%M} to {f'{end:%Y-%m-%d %H:%M}' if end is not None and end < now else 'now'}"
+
+
+def params_text(wanted):
+    """[(pnum, channel or None)] -> the -p value, e.g. '29,22:b'."""
+    return ",".join(f"{p}:{c}" if c else str(p) for p, c in wanted)
 
 
 def plan_means(job):
@@ -246,7 +272,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true",
                     help="claim and write nothing; print the command the next job would run")
-    ap.add_argument("--job-json", help="a job as JSON (inst, action, start_time, end_time, update_gcwerks, parameter_num): "
+    ap.add_argument("--job-json", help="a job as JSON (inst, action, start_time, end_time, update_gcwerks, parameter_num, analytes): "
                                        "run it now without the jobs table, or print it with --dry-run")
     a = ap.parse_args()
 

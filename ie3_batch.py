@@ -28,6 +28,7 @@ import time
 import numpy as np
 import pandas as pd
 
+import ingest_common
 import logos_dates
 from logos_instruments import IE3_Instrument
 from ie3_cal_test import (
@@ -321,7 +322,7 @@ class IE3_batch(IE3_Instrument):
         )
         parser.add_argument(
             '-p', '--parameter-num', type=str, required=True,
-            help="Parameter number or 'all' to process all analytes.",
+            help="Parameter number, 'all', or a comma list of pnum[:channel] (e.g. 22:b,114:c).",
         )
         parser.add_argument(
             '-c', '--channel', type=str, default=None,
@@ -357,19 +358,34 @@ class IE3_batch(IE3_Instrument):
         args.start_date, args.end_date = logos_dates.sql(start), logos_dates.sql(end)
         print(f"Range: {args.start_date} to {args.end_date}")
 
-        if args.parameter_num.lower() == 'all':
+        try:
+            wanted = ingest_common.parse_params(args.parameter_num)
+        except ValueError as e:
+            parser.error(str(e))
+
+        if wanted is None or len(wanted) > 1:
+            # Every analyte, or a list of them (pnum:channel, from the LOGOS Load page)
             sql = (f"SELECT param_num, channel, display_name "
                    f"FROM hats.analyte_list WHERE inst_num = {self.inst_num}")
             adf = pd.DataFrame(self.db.doquery(sql))
-            for r in adf.itertuples(index=False):
-                pnum = int(r.param_num)
-                ch = r.channel or None
-                print(f"\n=== {r.display_name} (pnum={pnum} channel={ch}) ===")
+            names = {(int(r.param_num), r.channel or None): r.display_name for r in adf.itertuples(index=False)}
+            if wanted is None:
+                todo = list(names)
+            else:
+                todo = []
+                for pnum, ch in wanted:
+                    ch = ch or args.channel
+                    todo += [k for k in names if k[0] == pnum] if ch is None else [(pnum, ch)]
+                unknown = [f"{p}:{c}" if c else str(p) for p, c in wanted
+                           if not any(k[0] == p and (c is None or k[1] == c) for k in names)]
+                if unknown:
+                    parser.error(f"not {self.inst_id} analytes: {', '.join(unknown)}")
+            for pnum, ch in dict.fromkeys(todo):
+                print(f"\n=== {names.get((pnum, ch), pnum)} (pnum={pnum} channel={ch}) ===")
                 self._process_one(pnum, ch, args)
         else:
-            pnum = int(args.parameter_num)
-            ch = args.channel
-            self._process_one(pnum, ch, args)
+            pnum, ch = wanted[0]
+            self._process_one(pnum, ch or args.channel, args)
 
         print(f"\nDone. Total elapsed: {time.time() - self.t0:.1f}s")
 
