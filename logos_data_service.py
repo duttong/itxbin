@@ -541,6 +541,8 @@ def op_init(req):
         # PRS has its own panel (prs_tags); [] keeps an older page's Multi-Tag button
         'tag_layout': [] if inst.inst_id == 'prs' else [[section, [list(e) for e in entries]] for section, entries in _TAG_LAYOUT],
         'linked_pnums': [list(g) for g in LINKED_PNUMS.get(inst.inst_id, [])],    # analyte boxes: checked together
+        # month lists: several contiguous months shown at once (run id YYYY-MM..YYYY-MM); 0 = one at a time
+        'span_max': SPAN_MAX_MONTHS if by_month(inst) else 0, 'prs_recalc_max': PRS_RECALC_MAX_MONTHS,
         'tag_only': inst.inst_id in TAG_ONLY_INSTS,     # PRS: tags and recalcs (rw on pr1, which the page checks), no Save
         'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,
         'removable_auto_tags': sorted(_USER_REMOVABLE_AUTO_TAGS),
@@ -648,15 +650,37 @@ def _date(text):
 
 MONTH_ID = re.compile(r'\d{4}-\d{2}')
 WEEK_ID = re.compile(r'\d{4}-\d{2}-\d{2}')
+# A span of months (in situ, PRS): 'YYYY-MM..YYYY-MM', both included, the Data view's multi-month selection.
+SPAN_ID = re.compile(r'(\d{4}-\d{2})\.\.(\d{4}-\d{2})')
+SPAN_MAX_MONTHS = 12
+PRS_RECALC_MAX_MONTHS = 3       # Recalc now blocks the service: longer spans are a Load page job
+
+
+def span_months(run):
+    """The months of a run id: 1 for a month, the count for a span (YYYY-MM..YYYY-MM), 0 for anything else."""
+    m = SPAN_ID.fullmatch(str(run))
+    if m:
+        return (pd.Period(m.group(2), freq='M') - pd.Period(m.group(1), freq='M')).n + 1
+    return 1 if MONTH_ID.fullmatch(str(run)) else 0
 
 
 def run_range(inst, run):
-    """(start, end) for load_data: a run_time for both ends, or a month's first and last second (in situ, PRS)."""
+    """(start, end) for load_data: a run_time for both ends, or a month's first and last second (in situ, PRS), or a
+    span's, YYYY-MM..YYYY-MM (the first month's first second to the last month's last; at most SPAN_MAX_MONTHS)."""
     if by_month(inst):
-        if not MONTH_ID.fullmatch(str(run)):
+        m = SPAN_ID.fullmatch(str(run))
+        if m:
+            n = span_months(run)
+            if n < 1:
+                raise ValueError(f'bad span {run!r}: the first month is after the last')
+            if n > SPAN_MAX_MONTHS:
+                raise ValueError(f'{n} months: at most {SPAN_MAX_MONTHS} can be shown at once')
+            first, last = pd.Period(m.group(1), freq='M'), pd.Period(m.group(2), freq='M')
+        elif MONTH_ID.fullmatch(str(run)):
+            first = last = pd.Period(run, freq='M')
+        else:
             raise ValueError(f'bad month {run!r}')
-        month = pd.Period(run, freq='M')
-        return (month.start_time.strftime('%Y-%m-%d %H:%M:%S'), month.end_time.strftime('%Y-%m-%d %H:%M:%S'))
+        return (first.start_time.strftime('%Y-%m-%d %H:%M:%S'), last.end_time.strftime('%Y-%m-%d %H:%M:%S'))
     run = _date(run)
     return run, run
 
@@ -1249,6 +1273,9 @@ def op_prsrecalc(req):
     if inst.inst_id != 'prs':
         raise ValueError('Recalc now is for PRS')
     _may_write(req, 'tags')
+    if span_months(req['run']) > PRS_RECALC_MAX_MONTHS:
+        raise ValueError(f'Recalc now does at most {PRS_RECALC_MAX_MONTHS} months (it holds up every lds page while it runs): '
+                         'queue a Recalculate job on the Load page for longer spans')
     start, end = run_range(inst, req['run'])
     pnum = int(req['pnum'])
     lines, t0 = [], time.time()

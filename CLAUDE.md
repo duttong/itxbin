@@ -38,6 +38,13 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   "Queue N compounds" queues a recalc job of the same compounds. Timeseries: "Tags go to" (default the analyte shown,
   `lt_tagto.<inst>`): `tstag`/`tscomment` with `analytes` also tag the same analyses' rows of the others (`_ts_spread`;
   in situ names have no channel, so a compound means every channel; PRS: `apply_measured`). No list sent = old behaviour.
+- **Several months at once (2026-12-08):** for month lists (in situ, PRS; op init `span_max` = 12, else 0) the Data view's
+  run list is a `<select multiple>`: shift-click (or Shift+Up/Down) picks a span, loaded 350 ms after the last click, the
+  months between filled in (contiguous only), at most 12 (counted back from the last). The run id is `YYYY-MM..YYYY-MM`
+  (`SPAN_ID`, `run_range()`), so load, tag, comment, Save, Copy to and the PRS preview all cover the span; Ctrl+Shift+Left /
+  Right slides it a month. An in situ tag-save refits every weekly fit of the span (3 months: ~15 weeks, ~7 s). PRS Recalc
+  now takes at most 3 months (`PRS_RECALC_MAX_MONTHS`, it blocks the service); Queue takes the span. Cal weeks are never in
+  a span. GC-run instruments (M4, FE3, BLD1) stay one run at a time.
 - **Some analytes only (2026-12-08):** Recalculate and Reload show analyte checkboxes (display name, `(channel)` for
   FE3/IE3; from `hats.analyte_list` by the instrument's inst_num, `job_analytes()` in the service). The job's
   `ng_ingest_jobs.analytes` (`sql/ng_ingest_jobs_analytes.sql`; NULL = all, also when every box is checked) holds
