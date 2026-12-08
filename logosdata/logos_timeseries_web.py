@@ -174,7 +174,7 @@ def _means(df, x, mean, std, extra=None):
         return None
     out = {'site': _strs(df['site']), 't': _ts(df[x]), 'y': _num(df[mean]), 'sd': _num(df[std])}
     for k, col in (extra or {}).items():
-        out[k] = _ints(df[col]) if col == 'port' else _strs(df[col])
+        out[k] = _ints(df[col]) if col in ('port', 'count') else _strs(df[col])
     return out
 
 
@@ -188,7 +188,7 @@ def _insitu_binned(ts, insitu, period):
     clean['_period'] = period.loc[clean.index]
     agg = clean.groupby(['port', 'site', '_period'])['mole_fraction'].agg(['mean', 'std', 'count']).reset_index()
     agg = agg[(agg['count'] >= 2) & np.isfinite(agg['std'])]
-    return _means(agg, '_period', 'mean', 'std', {'port': 'port'})
+    return _means(agg, '_period', 'mean', 'std', {'port': 'port', 'n': 'count'})
 
 
 def _merge(a, b):
@@ -201,7 +201,7 @@ def _merge(a, b):
 
 def _bins(df, x, value):
     """10-day (days 1-10, 11-20, 21 on) and monthly mean and spread of a column, per site, as the desktop's SQL
-    computes them (AVG and STDDEV, which is the population s.d.)."""
+    computes them (AVG and STDDEV, which is the population s.d.), with n: the pairs (PRS: sampling events) in each."""
     d = df.dropna(subset=[value]).copy()
     if d.empty:
         return None, None
@@ -214,8 +214,8 @@ def _bins(df, x, value):
     d[value] = pd.to_numeric(d[value], errors='coerce').astype(float)
     for col in ('_tenday', '_month'):
         grp = d.groupby(['site', col])[value]
-        g = pd.DataFrame({'mean': grp.mean(), 'std': grp.std(ddof=0)}).reset_index()
-        out.append(_means(g.sort_values(['site', col]), col, 'mean', 'std'))
+        g = pd.DataFrame({'mean': grp.mean(), 'std': grp.std(ddof=0), 'count': grp.count()}).reset_index()
+        out.append(_means(g.sort_values(['site', col]), col, 'mean', 'std', {'n': 'count'}))
     return out[0], out[1]
 
 
