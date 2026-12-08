@@ -706,7 +706,33 @@ def _load(req):
     df = df.reset_index(drop=True)
     if inst.inst_id == 'prs':
         df = prs_hold_samples(inst, df)
+        df = prs_rejected_std_curve(df)
     return inst, df
+
+
+def prs_rejected_std_curve(df):
+    """PRS as loaded: a rejected standard's stored smoothed value is left from before it was rejected (the recalc smooths
+    and writes the usable standards only), so the line drawn through it dips to it.  It takes the curve the mole fractions
+    use at its time instead: interpolated between the other rows (usable standards and samples, which the view already
+    puts on that curve) of its instrument; its normalized response follows (how far off it is)."""
+    if df is None or df.empty or not {'smoothed', 'rejected', 'sample_type', 'inst_num'} <= set(df.columns):
+        return df
+    t = pd.to_datetime(df['analysis_datetime'], utc=True).dt.tz_localize(None).astype('int64').to_numpy()
+    sm = pd.to_numeric(df['smoothed'], errors='coerce')
+    rej_std = df['sample_type'].eq('std') & (pd.to_numeric(df['rejected'], errors='coerce').fillna(0) != 0)
+    inst_nums = pd.to_numeric(df['inst_num'], errors='coerce')
+    for inst_num in inst_nums[rej_std].dropna().unique():
+        mine = inst_nums == inst_num
+        good = (mine & ~rej_std & np.isfinite(sm) & (sm > 0)).to_numpy()
+        fix = (mine & rej_std).to_numpy()
+        if not good.any() or not fix.any():
+            continue
+        order = np.argsort(t[good], kind='stable')
+        curve = np.interp(t[fix], t[good][order], sm.to_numpy(float)[good][order])
+        idx = df.index[fix]
+        df.loc[idx, 'smoothed'] = curve
+        df.loc[idx, 'normalized_resp'] = pd.to_numeric(df.loc[idx, 'response'], errors='coerce') / curve
+    return df
 
 
 def prs_hold_samples(inst, df):
