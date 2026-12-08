@@ -61,7 +61,14 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   live tables), shows the Lowess curve the S tags give after an S tag or standard tag (`prs_preview()`, `prs_lowess.py`),
   and recalculates: "Recalc <compound> now" (op `prsrecalc`: `prs_recalc.recalc_period()` in the service, this compound and
   month, ~3 s, blocks other lds requests meanwhile; mole fractions are recalculated past the month's ends where the smoothing of the segment it shares with the next or last month changed) or "Queue every compound" (a `recalc` job: `prs_ingest.py --steps
-  recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
+  recalc [-p]` -> `prs_recalc.py -i`, not in the daily set). The Load page's **Recalibrate** (2026-12-08, above Recalculate, PRS only, with the
+  analyte boxes) is DataQC's Recalibrate (`recalib_v3.m`): a `recalib` job, `prs_ingest.py --steps recalib [-p]` ->
+  `prs_recalc.py --recalibrate -i` -> `callProcForPeriod('prs_update_std_mole_fractions', ...)`, which REPLACEs
+  `mole_fractions.C_reported` = stored `relative_ratio.RL_reported` x the current `scale_assignments_view` value of the
+  analysis's `std_serial_num` (coef0..coef2, tzero), every sample type; no smoothing, tags, pair diffs or
+  hats.calibrations. RL_reported has 4 decimals, so unchanged tanks move by <= 5e-5 x the assignment. Without -i it
+  reports per compound what would change. It needs `'recalib'` in `ng_ingest_jobs.action`
+  (`sql/ng_ingest_jobs_recalib.sql`); the service offers it only once the ENUM has it (`_jobs_actions`). Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
   (GET_LOCK: omi's service and catsdata's jobs; Recalc now refuses while it is held). DataQC takes no lock. Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
   Its Multi-Tag panel is PRS's own compact one (op init `prs_tags` = `prs_tags.panel()`; `buildPrsTagPanel()` in

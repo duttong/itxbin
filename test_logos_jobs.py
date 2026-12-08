@@ -105,6 +105,17 @@ class PRSJobPlanTest(TestCase):
         with self.assertRaisesRegex(ValueError, 'no step that takes analytes'):
             logos_jobs.plan({'inst': 'pr1', 'action': 'reload', 'start_time': '2026-10-01', 'analytes': '29'})
 
+    def test_recalib(self):
+        argv, what = logos_jobs.plan({'inst': 'pr1', 'action': 'recalib', 'start_time': '2026-10-01',
+                                      'end_time': '2026-10-31 23:59:59', 'analytes': '29,30'})
+        self.assertEqual(argv[2:], ['--steps', 'recalib', '-s', '2026-10-01 00:00:00', '-e', '2026-10-31 23:59:59',
+                                    '-p', '29,30'])
+        self.assertTrue(what.startswith('recalib 2 analytes'))
+
+    def test_recalib_is_prs_only(self):
+        with self.assertRaisesRegex(ValueError, 'no recalib jobs'):
+            logos_jobs.plan({'inst': 'm4', 'action': 'recalib', 'start_time': '2026-10-01'})
+
     def test_steps_are_prs_ingest_steps(self):
         import prs_ingest
         self.assertTrue(set(logos_jobs.INSTS['pr1']['reload']) <= set(prs_ingest.STEPS))
@@ -132,6 +143,13 @@ class PRSIngestCommandsTest(TestCase):
 
     def test_open_end_month_start_is_yymm(self):
         self.assertEqual(self.args('2026-11-01', None), {'export': ['2611'], 'load': ['2611']})
+
+    def test_recalib_one_run_per_compound(self):
+        import pandas as pd
+        cmds = self.p.commands({'recalib'}, pd.Timestamp('2026-11-01'), None, '2611', [29, 30])
+        self.assertEqual([argv[1:] for _, argv in cmds],
+                         [['prs_recalc.py', '--recalibrate', '-s', '2026-11-01 00:00:00', '-p', str(p), '-i', '--no-lock']
+                          for p in (29, 30)])
 
     def test_exact_start(self):
         self.assertEqual(self.args('2026-10-15 06:00', None)['load'], ['2026-10-15 06:00:00'])

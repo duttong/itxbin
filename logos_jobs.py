@@ -13,9 +13,11 @@ A job runs the instrument's own ingest script, the one cron runs daily, with a r
            and methods; update = gcupdate + gccalc first, when the job asks for it)
   recalc   <inst>_ingest.py --steps batch -s START [-e END] [-p LIST]   (PRS: prs_ingest.py --steps recalc [-p LIST],
            DataQC's Recalc in Python; rw on pr1)
+  recalib  prs_ingest.py --steps recalib -s START [-e END] [-p LIST]   (PRS only: DataQC's Recalibrate, mole fractions
+           from the stored relative ratios x the current tank assignments; needs 'recalib' in the action ENUM)
 
 -p LIST is the job's `analytes` (the Load page's analyte checkboxes; NULL = all): parameter_nums, comma separated,
-with :channel for FE3 and IE3 (22:b,114:c). Only the batch (PRS: recalc) step takes it; a reload still loads
+with :channel for FE3 and IE3 (22:b,114:c). Only the batch (PRS: recalc, recalib) step takes it; a reload still loads
 every analyte.
   means    insitu_monthly_means_batch.py <ie3 | cats SITE> [-p PNUM] -i   (IE3 and CATS: the whole
            history of one analyte, or of all of them, from the Data page's Update monthly means)
@@ -61,7 +63,7 @@ INSTS = {
     # inst_num is PR1's, the system's analyte-list instrument; the loader picks 58 or 238 per analysis by date.
     "pr1":     dict(inst_num=58,  script="prs_ingest.py", args=[],                reload=["export", "load"],
                     fetch="export from GCwerks and load into the hats tables, from the start of last month",
-                    actions=("fetch", "reload", "recalc"), recalc=["recalc"]),
+                    actions=("fetch", "reload", "recalib", "recalc"), recalc=["recalc"], recalib=["recalib"]),
 }
 # The in situ instruments whose monthly means (hats.ng_insitu_monthly_means) a 'means' job refreshes, by the page's
 # instrument id (logos_data_service PAGE_INSTS): inst_num and the insitu_monthly_means_batch.py arguments.
@@ -74,9 +76,9 @@ MEANS_INSTS = {
     "smo_cats": dict(inst_num=243, args=["cats", "smo"]),
     "spo":      dict(inst_num=244, args=["cats", "spo"]),
 }
-ACTIONS = ("fetch", "reload", "recalc", "means")
+ACTIONS = ("fetch", "reload", "recalib", "recalc", "means")
 # The ingest steps a list of analytes (-p) limits: the mole fraction recalculation.  Other steps do every analyte.
-ANALYTE_STEPS = {"batch", "recalc"}
+ANALYTE_STEPS = {"batch", "recalc", "recalib"}
 
 
 def say(msg):
@@ -145,8 +147,8 @@ def plan(job):
         raise ValueError(f"start {start} is in the future")
     if end is not None and end < start:
         raise ValueError(f"end {end} is before start {start}")
-    if action == "recalc":
-        steps = cfg.get("recalc", ["batch"])
+    if action in ("recalc", "recalib"):
+        steps = cfg.get(action, ["batch"])
     else:
         steps = (["update"] if int(job.get("update_gcwerks") or 0) else []) + cfg["reload"]
     argv += ["--steps", ",".join(steps), "-s", f"{start:%Y-%m-%d %H:%M:%S}"]

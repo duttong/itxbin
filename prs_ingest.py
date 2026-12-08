@@ -5,6 +5,7 @@
     prs_ingest.py -s 2603            # from March 2026
     prs_ingest.py --steps update,export,load -s 2610
     prs_ingest.py --steps recalc -s 2611 -e 2611 [-p 29[,30,...]]
+    prs_ingest.py --steps recalib -s 2611 -e 2611 [-p 29[,30,...]]
 
 The steps run the Perseus_Scripts tools (github duttong/Perseus_Scripts, deployed next to this script
 as Perseus_Scripts/), which write the legacy PRS tables only: hats.analysis, hats.raw_data,
@@ -16,6 +17,9 @@ recalc step.
   export   pr1_export.py YYMM [-e END]: gcexport of every analyte to /hats/gc/pr1/results/data_<analyte>.csv,
            from the start's month (to END with gcexport -maxdate)
   load     pr1_gcwerks2db.py START [-e END]: those files into the hats tables (upserts), the exact range
+  recalib  prs_recalc.py --recalibrate -s START [-e END] [-p PNUM] -i (once per -p parameter_num): DataQC's Recalibrate,
+           mole fractions = the stored relative ratios x the current tank assignments (after a tank value changes);
+           not in the daily set
   recalc   prs_recalc.py -s START [-e END] [-p PNUM] -i (once per -p parameter_num): DataQC's Recalc in Python (Lowess of the standards into
            hats.interp_std_response, then prs_calc_mole_fractions); not in the daily set (PRS still runs on DataQC)
 
@@ -36,7 +40,7 @@ import logos_dates
 import logos_lock
 
 
-STEPS = ("update", "export", "load", "recalc")
+STEPS = ("update", "export", "load", "recalib", "recalc")
 DAILY = ("export", "load")
 GC_DIR = "/data/Perseus-1"          # the Perseus GCwerks folder on catsdata (pr1_export.PRS_base.gcwerks_dir)
 GCWERKS = "/hats/gc/gcwerks-3/bin"
@@ -55,7 +59,7 @@ def prs_script(name):
 def commands(steps, start, end, update_yymm, pnums=None):
     """The (step, argv) list for the steps asked, in run order.  start, end: the range (Timestamps; end None
     = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier);
-    pnums: the parameter_nums the recalc step does, one prs_recalc.py run each (None = all in one run)."""
+    pnums: the parameter_nums the recalib and recalc steps do, one prs_recalc.py run each (None = all in one run)."""
     until = ["-e", logos_dates.sql(end)] if end is not None else []
     cmds = []
     if "update" in steps:
@@ -67,11 +71,12 @@ def commands(steps, start, end, update_yymm, pnums=None):
         # A month's start goes as YYMM, which every pr1_gcwerks2db.py takes (the daily run's start of last month)
         first = logos_dates.yymm(start) if start == start.normalize() and start.day == 1 else logos_dates.sql(start)
         cmds.append(("load", prs_script("pr1_gcwerks2db.py") + [first] + until))
-    if "recalc" in steps:
-        # this run holds the 'pr1' lock already
-        for pnum in (pnums or [None]):
-            cmds.append(("recalc", prs_script("prs_recalc.py") + ["-s", logos_dates.sql(start)] + until
-                         + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
+    for step, extra in (("recalib", ["--recalibrate"]), ("recalc", [])):
+        if step in steps:
+            # this run holds the 'pr1' lock already
+            for pnum in (pnums or [None]):
+                cmds.append((step, prs_script("prs_recalc.py") + extra + ["-s", logos_dates.sql(start)] + until
+                             + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
     return cmds
 
 
@@ -80,7 +85,7 @@ def main():
     logos_dates.add_range_args(parser)
     ingest_common.add_steps_arg(parser, STEPS, DAILY)
     parser.add_argument("-p", "--pnum", default="all", metavar="LIST",
-                        help="recalc step: parameter_nums, comma separated (default all)")
+                        help="recalib and recalc steps: parameter_nums, comma separated (default all)")
     args = parser.parse_args()
     try:
         start, end = logos_dates.resolve(args, inst_start=PRS_START)
