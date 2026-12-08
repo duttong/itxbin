@@ -133,7 +133,10 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   reply adds `pair_G`/`pair_S`, `tenday_G`, `monthly_S`, ... (that type's flasks; PFP pseudo-sites left out, the page takes
   them from the all-flask set). The page offers Glass / Steel / Both / Split (`#ltFtype`, localStorage `logos_ts.ftype`) only when a
   ticked site has both types (2026: ALT, BLD, CGO, PSA, SMO, SPO, SUM, WIS); Both draws glass with its own symbol
-  (`GLASS_SYMBOL`), Split (`X`) draws the glass-only and steel-only means side by side (glass as stars) to compare them. A stored mixed pair average (M1/M3, the 10-day/monthly SQL) is in neither type's means; OTTO is unaffected.
+  (`GLASS_SYMBOL`), Split (`X`) draws the glass-only and steel-only means side by side to compare them: glass as stars in another
+  shade (`glassShade()`: darker, lighter on dark colours), lines through each type's 10-day/monthly means (glass dashed,
+  broken at gaps), faint samples, and a lower panel of glass − steel monthly means per site with mean ± s.d. and months
+  (`ftDiff()`; reads the means if not loaded). 2019-26 HFC-134a: ALT +0.05 ± 0.38 (14 months), CGO -0.00 ± 0.28 (64). A stored mixed pair average (M1/M3, the 10-day/monthly SQL) is in neither type's means; OTTO is unaffected.
 - PRS: `prs_timeseries()` in `logos_timeseries_web.py`, web only (the desktop has no PRS Timeseries tab). Every PRS PFP
   site is its own `<SITE>_PFP` pseudo-site (~53 CCGG sites, op tsinit `pfp_sites`, `prs_pfp_sites()`), behind the
   page's "PFP sites" button (`logos_ts.pfp.pr1`); before 2026-12-08 only MLO/MKO were split and LEF/NWR/THD/BLD PFPs
