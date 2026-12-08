@@ -984,7 +984,7 @@ def _view(inst, df, detrend=False, **more):
 
 
 def prs_segments(inst, df):
-    """PRS: where this compound's sensitivity segments start (its S tags), per instrument, from the one already open at
+    """PRS: where this compound's smoothing segments start (its S tags), per instrument, from the one already open at
     the start of the load to the last inside it: [{t, flag, inst, anum, before}], before = opened before the load."""
     if df.empty or not {'parameter_num', 'inst_num', 'analysis_datetime'} <= set(df.columns):
         return []
