@@ -2417,6 +2417,13 @@ def op_jobcancel(req):
 
 # ── Timeseries view ──
 
+def _ts_analyte_ranges(inst, names):
+    """analyte_ranges() for the Timeseries view's names ({name: pnum}), matched by parameter_num."""
+    ranges = analyte_ranges(inst)
+    byp = {int(inst.analytes[n]): r for n, r in ranges.items()}
+    return {n: byp[int(p)] for n, p in names.items() if int(p) in byp}
+
+
 def op_tsinit(req):
     """The Timeseries view's controls for an instrument: its analytes, sites by latitude with the desktop's colours,
     the default sites, the exports it has, and the tag names and layout for Multi-Tag."""
@@ -2448,6 +2455,7 @@ def op_tsinit(req):
         'relstd': not is_insitu(inst) and not is_read_only(inst),      # the Relative Stddev figure reads the ng tables
         'analytes': list(ts.analytes),
         'pnums': {name: int(p) for name, p in ts.analytes.items()},
+        'analyte_ranges': _ts_analyte_ranges(inst, ts.analytes),      # PRS: when each was measured (greyed outside the years)
         'linked_pnums': [list(g) for g in LINKED_PNUMS.get(inst.inst_id, [])],
         'default_analyte': cfg.get(f'instrument.{inst.inst_id}', 'default_analyte', fallback=None),
         'sites': [[s, ts.site_lat_map.get(s)] for s in ts.sites_by_lat],

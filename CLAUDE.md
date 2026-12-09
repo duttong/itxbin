@@ -58,7 +58,9 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   while measured, else the last analysis with a GCwerks peak in `hats.raw_data` (no peak = not analysed); end = start =
   never measured there; PR1 (retired 2026-04-22) every row ends. Op init's `analyte_ranges` (`analyte_ranges()`,
   `ANALYTE_RANGE_INSTS = {'prs'}`: other instruments' dates are not curated) merges PR1 + PR2; the Data view greys the
-  analytes not measured in its From..To and puts them at the bottom (`analyteOff()`, `orderAnalytes()`). Set once, by
+  analytes not measured in its From..To and puts them at the bottom (`analyteOff()`, `orderAnalytes()`); the Timeseries
+  view does the same for its From..To years (op tsinit `analyte_ranges`, `_ts_analyte_ranges()` by parameter_num;
+  `tsGasOff()`, `tsOrderGas()` in logos_ts.js). Set once, by
   hand, not derived live. Nothing else reads these columns (the RITS importer writes them).
 - PRS (page id `pr1`, the lds/logos_integ id; Perseus PR1 58 + PR2 238) is in the Data view **read only**, as the
   desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
