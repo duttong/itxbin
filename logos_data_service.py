@@ -2163,7 +2163,8 @@ _job_action_enum = None
 
 def _jobs_actions(db, cfg):
     """An instrument's Load actions that the table's action column can store: 'recalib' (PRS Recalibrate) needs
-    sql/ng_ingest_jobs_recalib.sql.  The column is read once a service run."""
+    sql/ng_ingest_jobs_recalib.sql, 'finalize' / 'unfinalize' (PRS) sql/ng_ingest_jobs_finalize.sql.  The column is
+    read once a service run."""
     global _job_action_enum
     if _job_action_enum is None:
         rows = db.doquery("SELECT column_type FROM information_schema.columns WHERE table_schema = 'hats' "
@@ -2178,7 +2179,7 @@ def _job_analyte_actions(cfg):
     """The actions of a Load instrument whose steps take an analyte list (the recalculating step)."""
     acts = []
     for a in cfg.get('actions', ('fetch', 'reload', 'recalc')):
-        steps = cfg.get(a, ['batch']) if a in ('recalc', 'recalib') else cfg['reload'] if a == 'reload' else []
+        steps = cfg.get(a, ['batch']) if a in logos_jobs.STEP_ACTIONS else cfg['reload'] if a == 'reload' else []
         if set(steps) & logos_jobs.ANALYTE_STEPS:
             acts.append(a)
     return acts
@@ -2253,8 +2254,9 @@ def op_jobs(req):
 
 def op_jobqueue(req):
     """Queue a Load job: action fetch (the daily ingest now), reload (load + recalculate a range, optionally
-    re-integrating in GCwerks first), recalc (mole fractions only) or recalib (PRS: mole fractions from the stored
-    relative ratios and the current tank assignments).  start/end are logos_dates DATEs (UTC,
+    re-integrating in GCwerks first), recalc (mole fractions only), recalib (PRS: mole fractions from the stored
+    relative ratios and the current tank assignments) or finalize / unfinalize (PRS: the preliminary tag 318 off the
+    range's samples, or back on).  start/end are logos_dates DATEs (UTC,
     end inclusive; no end = now)."""
     _may_write(req, 'job')
     inst = req.get('inst')
@@ -2266,7 +2268,8 @@ def op_jobqueue(req):
     if action not in logos_jobs.ACTIONS:
         raise ValueError('unknown action')
     if action not in _jobs_actions(_jobs_db(), logos_jobs.INSTS[inst]):
-        raise ValueError(f'{JOB_TABLE} cannot store {action} jobs yet (itxbin sql/ng_ingest_jobs_recalib.sql)'
+        raise ValueError(f'{JOB_TABLE} cannot store {action} jobs yet (itxbin sql/ng_ingest_jobs_'
+                         f"{'finalize' if action in ('finalize', 'unfinalize') else 'recalib'}.sql)"
                          if action in logos_jobs.INSTS[inst].get('actions', ()) else f'{inst} has no {action} jobs')
     start = end = None
     if action != 'fetch':

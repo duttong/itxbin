@@ -75,7 +75,14 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   analysis's `std_serial_num` (coef0..coef2, tzero), every sample type; no smoothing, tags, pair diffs or
   hats.calibrations. RL_reported has 4 decimals, so unchanged tanks move by <= 5e-5 x the assignment. Without -i it
   reports per compound what would change. It needs `'recalib'` in `ng_ingest_jobs.action`
-  (`sql/ng_ingest_jobs_recalib.sql`); the service offers it only once the ENUM has it (`_jobs_actions`). Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
+  (`sql/ng_ingest_jobs_recalib.sql`); the service offers it only once the ENUM has it (`_jobs_actions`).
+  **Finalize / Unfinalize** (2026-12-09, PRS only, with the analyte boxes) replace DataQC's Finalize
+  (`finalize_includes_RL_check_v2.m`): `finalize` / `unfinalize` jobs, `prs_ingest.py --steps finalize|unfinalize [-p]` ->
+  Perseus_Scripts `prs_finalize.py [--unfinalize] -i`. Finalize deletes the preliminary reject tag 318 from the compounds'
+  samples analysed in the range (every sample type, as DataQC); 319 ("may be ready for release", information) stays, so
+  319 without 318 = finalized, and Unfinalize puts 318 back where 319 is. `hats.prs_calc_mole_fractions` adds 318 + 319 to
+  newly inserted HATS/PFP/CCGG rows only. Without -i the script reports per compound (preliminary / finalized). Needs
+  `sql/ng_ingest_jobs_finalize.sql` (ENUM); the job row (`requested_by`, `log`) replaces DataQC's Finalize.log. Every PRS recalc write holds the MySQL lock `hats.prs_recalc`
   (GET_LOCK: omi's service and catsdata's jobs; Recalc now refuses while it is held). DataQC takes no lock. Op init sends
   `tag_only`; the page's `canTag()` opens Multi-Tag on it. The service imports Perseus_Scripts/ (deployed) or pr1/.
   Its Multi-Tag panel is PRS's own compact one (op init `prs_tags` = `prs_tags.panel()`; `buildPrsTagPanel()` in

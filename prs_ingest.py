@@ -6,6 +6,7 @@
     prs_ingest.py --steps update,export,load -s 2610
     prs_ingest.py --steps recalc -s 2611 -e 2611 [-p 29[,30,...]]
     prs_ingest.py --steps recalib -s 2611 -e 2611 [-p 29[,30,...]]
+    prs_ingest.py --steps finalize -s 2610 -e 2612 [-p 29[,30,...]]
 
 The steps run the Perseus_Scripts tools (github duttong/Perseus_Scripts, deployed next to this script
 as Perseus_Scripts/), which write the legacy PRS tables only: hats.analysis, hats.raw_data,
@@ -22,6 +23,9 @@ recalc step.
            not in the daily set
   recalc   prs_recalc.py -s START [-e END] [-p PNUM] -i (once per -p parameter_num): DataQC's Recalc in Python (Lowess of the standards into
            hats.interp_std_response, then prs_calc_mole_fractions); not in the daily set (PRS still runs on DataQC)
+  finalize   prs_finalize.py -s START [-e END] [-p LIST] -i: DataQC's Finalize, the preliminary reject tag 318 off the
+             compounds' samples analysed in the range (319 stays); not in the daily set
+  unfinalize prs_finalize.py --unfinalize ...: 318 back where 319 is (undoes a finalize)
 
 An end in the past is passed on (-e, inclusive); a range ending now runs to the newest data, as the daily
 run does, so the loader still drops a trailing unfinished chromatogram. An end, or a start that is not a
@@ -40,7 +44,7 @@ import logos_dates
 import logos_lock
 
 
-STEPS = ("update", "export", "load", "recalib", "recalc")
+STEPS = ("update", "export", "load", "recalib", "recalc", "finalize", "unfinalize")
 DAILY = ("export", "load")
 GC_DIR = "/data/Perseus-1"          # the Perseus GCwerks folder on catsdata (pr1_export.PRS_base.gcwerks_dir)
 GCWERKS = "/hats/gc/gcwerks-3/bin"
@@ -59,7 +63,8 @@ def prs_script(name):
 def commands(steps, start, end, update_yymm, pnums=None):
     """The (step, argv) list for the steps asked, in run order.  start, end: the range (Timestamps; end None
     = to the newest data); update_yymm: where gcupdate starts (last month, or the range's month when earlier);
-    pnums: the parameter_nums the recalib and recalc steps do, one prs_recalc.py run each (None = all in one run)."""
+    pnums: the parameter_nums the recalib, recalc and (un)finalize steps do: one prs_recalc.py run each, one
+    prs_finalize.py run for all (None = all in one run)."""
     until = ["-e", logos_dates.sql(end)] if end is not None else []
     cmds = []
     if "update" in steps:
@@ -77,6 +82,12 @@ def commands(steps, start, end, update_yymm, pnums=None):
             for pnum in (pnums or [None]):
                 cmds.append((step, prs_script("prs_recalc.py") + extra + ["-s", logos_dates.sql(start)] + until
                              + (["-p", str(int(pnum))] if pnum else []) + ["-i", "--no-lock"]))
+    for step, extra in (("finalize", []), ("unfinalize", ["--unfinalize"])):
+        if step in steps:
+            # to the range's end even when it runs to now (no unfinished chromatogram to leave out: tags only)
+            cmds.append((step, prs_script("prs_finalize.py") + extra + ["-s", logos_dates.sql(start)]
+                         + (until or ["-e", logos_dates.sql(logos_dates.now_utc())])
+                         + (["-p", ",".join(str(int(p)) for p in pnums)] if pnums else []) + ["-i", "--no-lock"]))
     return cmds
 
 
@@ -85,7 +96,7 @@ def main():
     logos_dates.add_range_args(parser)
     ingest_common.add_steps_arg(parser, STEPS, DAILY)
     parser.add_argument("-p", "--pnum", default="all", metavar="LIST",
-                        help="recalib and recalc steps: parameter_nums, comma separated (default all)")
+                        help="recalib, recalc and (un)finalize steps: parameter_nums, comma separated (default all)")
     args = parser.parse_args()
     try:
         start, end = logos_dates.resolve(args, inst_start=PRS_START)
