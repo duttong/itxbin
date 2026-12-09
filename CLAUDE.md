@@ -53,6 +53,13 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (`ingest_common.parse_params()`; a pnum without channel = every channel it has). M4's CFC-113/113a are linked
   (`JOB_LINKED_ANALYTES`): one checks both. PRS reload has no checkboxes (no recalc step). The service checks
   for the column, so the page shows no checkboxes until the DDL is run.
+- **PRS analyte usage ranges (2026-12-09):** `hats.analyte_list.start_date` / `end_date` for inst 58 and 238 are filled
+  (`sql/analyte_list_prs_dates.sql`): start = the instrument's first analysis (the same for all its analytes), end = NULL
+  while measured, else the last analysis with a GCwerks peak in `hats.raw_data` (no peak = not analysed); end = start =
+  never measured there; PR1 (retired 2026-04-22) every row ends. Op init's `analyte_ranges` (`analyte_ranges()`,
+  `ANALYTE_RANGE_INSTS = {'prs'}`: other instruments' dates are not curated) merges PR1 + PR2; the Data view greys the
+  analytes not measured in its From..To and puts them at the bottom (`analyteOff()`, `orderAnalytes()`). Set once, by
+  hand, not derived live. Nothing else reads these columns (the RITS importer writes them).
 - PRS (page id `pr1`, the lds/logos_integ id; Perseus PR1 58 + PR2 238) is in the Data view **read only**, as the
   desktop (`READ_ONLY_INSTS` in `logos_data_service.py`, `read_only` in op init): its run list is calendar months
   (`MONTH_RUN_INSTS`; months with `hats.analysis` rows), each loaded with `Perseus_Instrument.load_data()` from

@@ -435,6 +435,39 @@ def analyte_list(instrument):
     return [{'name': name, 'pnum': int(pnum), 'channel': channel_of(name)} for name, pnum in instrument.analytes.items()]
 
 
+# The instruments whose analytes carry usage ranges (hats.analyte_list start_date / end_date, sql/analyte_list_prs_dates.sql):
+# the page greys an analyte not measured in its dates.  PRS only for now; others' dates are not curated.
+ANALYTE_RANGE_INSTS = {'prs'}
+
+
+def analyte_ranges(instrument):
+    """{display name: [first, last] ('YYYY-MM-DD', last None = still measured) or None (never measured)} for the
+    instrument's analytes, from hats.analyte_list start_date / end_date of each of its inst_nums (PRS: PR1 and PR2, an
+    analyte counts on either).  A row with end_date <= start_date was never measured on that instrument.  An analyte
+    with no dates (NULL or 0000-00-00 start) is left out: always shown.  {} for the other instruments."""
+    if instrument.inst_id not in ANALYTE_RANGE_INSTS:
+        return {}
+    nums = getattr(instrument, 'inst_nums', None) or (instrument.inst_num,)
+    rows = instrument.db.doquery(
+        'SELECT CAST(param_num AS UNSIGNED) AS pnum, CAST(start_date AS CHAR) AS s, CAST(end_date AS CHAR) AS e '
+        f"FROM hats.analyte_list WHERE inst_num IN ({','.join(str(int(n)) for n in nums)})") or []
+    by = {}
+    for r in rows:
+        by.setdefault(int(r['pnum']), []).append((r['s'], r['e']))
+    good = lambda d: d is not None and not str(d).startswith('0000')
+    out = {}
+    for name, pnum in instrument.analytes.items():
+        spans = by.get(int(pnum))
+        if not spans or not all(good(s) for s, _ in spans):
+            continue
+        used = [(s[:10], e[:10] if good(e) else None) for s, e in spans if not good(e) or e > s]
+        if not used:
+            out[name] = None
+            continue
+        out[name] = [min(s for s, _ in used), None if any(e is None for _, e in used) else max(e for _, e in used)]
+    return out
+
+
 # Analytes tagged and recalculated together (the batch does them as one), by instrument class id: checking one of them
 # among the page's analyte boxes takes the others along.
 LINKED_PNUMS = {'m4': [(32, 178)]}          # M4 CFC-113 and CFC-113a, deconvolved as a pair
@@ -528,6 +561,7 @@ def op_init(req):
             'standard_ports': list(getattr(inst, 'AUTOSCALE_STANDARD_PORTS', None) or []),
         },
         'analytes': analyte_list(inst),
+        'analyte_ranges': analyte_ranges(inst),      # PRS: when each analyte was measured (the page greys the others)
         'default_analyte': cfg.get(section, 'default_analyte', fallback=None),
         'run_types': run_types,
         'response': inst.response_type,
