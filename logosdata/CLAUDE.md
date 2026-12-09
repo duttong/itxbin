@@ -287,9 +287,13 @@ Fraction plot showing that per-injection value in port colors (rejected points
 hollow, or hidden with "Hide Rejected Data"; hidden legend ports hide too).
 
 - Options come from the instrument's `ADDITIONAL_DATA_COLUMNS` class attribute
-  (empty in `LOGOS_Instruments` → combo not shown). Currently only M4 sets it,
-  to the `ng_data_processing_view` engineering columns (`init_p`, `net_pressure`,
+  (empty in `LOGOS_Instruments` → combo not shown). M4 sets it to the
+  `ng_data_processing_view` engineering columns (`init_p`, `net_pressure`,
   `cryocount`, `pfp_press1`, ...), which `load_data`'s `SELECT *` already loads.
+  Perseus (PRS) sets it to the names of `ANCILLARY_NUMS`, `hats.ancillary_data`
+  values (keyed `(analysis_num, ancillary_num)`, names in `hats.ancillary_def`,
+  written by `pr1_gcwerks2db.py`) that `load_data()` pivots on (`_add_ancillary()`,
+  -999.99 = NaN). The web Data view's "Additional (d)" menu reads the same list.
   Add it to another instrument to enable it there. Columns missing from
   `self.run` are ignored.
 - The main axes is created first so `self.figure.axes[0]` is still the main

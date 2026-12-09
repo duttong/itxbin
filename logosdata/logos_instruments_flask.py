@@ -888,6 +888,17 @@ class Perseus_Instrument(HATS_DB_Functions):
         'test': '#1e41d6',     # blue
     }
     STANDARD_PORT_NUM = 7       # reference tank port
+    # Per-injection values in hats.ancillary_data (analysis_num, ancillary_num, value; names in
+    # hats.ancillary_def), written by pr1_gcwerks2db.py for PR1 and PR2.  The "Additional (d)" panel.
+    ANCILLARY_NUMS = {
+        'Sample_pressure_net': 26, 'Sample_pressure_initial': 27, 'Sample_pressure_final': 28,
+        'T1_trapping_temp': 29, 'sample_temp': 33,
+        # PFP manifold: initial/final are 0 on PR2; evac/postflush PR1 only, to 2024-07
+        'Manifold_Ppsia_initial': 10, 'Manifold_Ppsia_final': 9,
+        'Manifold_Ppsia_evac': 8, 'Manifold_Ppsia_postflush': 30,
+        'baseline_start': 31, 'baseline_end': 32,       # PR1, 2025-01..2025-10
+    }
+    ADDITIONAL_DATA_COLUMNS = tuple(ANCILLARY_NUMS)
     EXCLUDE = [2, 4, 6, 7, 9]   # cal/test/blank/tank/burn: keep out of autoscale
     BASE_MARKER_SIZE = 40       # smaller than the 60 default -- prs loads a
                                  # full month of points per plot, not one run
@@ -1141,11 +1152,37 @@ class Perseus_Instrument(HATS_DB_Functions):
         df['rejected']   = df['rejected'].fillna(0).astype(int)
         df['suspicious'] = df['suspicious'].fillna(0).astype(int)
         df['has_info_tag'] = df['suspicious'].astype(bool)
+        df = self._add_ancillary(df)
 
         df = self._assign_run_time(df, pnum, start_date=start_date, end_date=end_date)
         df = self.add_port_labels(df)
 
         return df.sort_values('analysis_datetime')
+
+    def _add_ancillary(self, df):
+        """One column per ANCILLARY_NUMS entry from hats.ancillary_data, NaN where missing or -999.99."""
+        cols = self.ADDITIONAL_DATA_COLUMNS
+        for c in cols:
+            df[c] = np.nan
+        nums = sorted({int(n) for n in df['analysis_num'].dropna()})
+        if not nums:
+            return df
+        name = {v: k for k, v in self.ANCILLARY_NUMS.items()}
+        rows = self.db.doquery(f"""
+            SELECT analysis_num, ancillary_num, value FROM hats.ancillary_data
+            WHERE analysis_num IN ({','.join(map(str, nums))})
+              AND ancillary_num IN ({','.join(map(str, name))})""")
+        if not rows:
+            return df
+        anc = pd.DataFrame(rows)
+        anc['value'] = anc['value'].astype(float).mask(lambda v: v <= -999)
+        wide = anc.pivot_table(index='analysis_num', columns='ancillary_num', values='value', aggfunc='first')
+        wide = wide.rename(columns=name)
+        an = df['analysis_num'].astype(int)
+        for c in cols:
+            if c in wide.columns:
+                df[c] = an.map(wide[c]).astype(float).values
+        return df
 
     def load_data_from_prs_tables(self, pnum, channel=None, run_type_num=None, start_date=None, end_date=None, verbose=True):
         """Load data from hats.prs_analysis / hats.prs_mole_fractions --
