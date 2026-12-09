@@ -747,22 +747,36 @@ def _load(req):
 def prs_rejected_std_curve(df):
     """PRS as loaded: a rejected standard's stored smoothed value is left from before it was rejected (the recalc smooths
     and writes the usable standards only), so the line drawn through it dips to it.  It takes the curve the mole fractions
-    use at its time instead: interpolated between the other rows (usable standards and samples, which the view already
-    puts on that curve) of its instrument; its normalized response follows (how far off it is)."""
+    use at its time instead: interpolated between the rows just before and after it (usable standards and samples, which
+    the view already puts on that curve) of its instrument; its normalized response follows (how far off it is).
+    A stored smoothed value of 0 or less is no curve (the view gives samples 0 where it had no usable standard, e.g.
+    PFTPA 2025-01-18..02-23, every standard rejected): drawn as none, and a rejected standard next to such a row, or with
+    none on one side, gets none either (before 2026-12-09 it was interpolated across the whole gap, and the line ran
+    between that ramp and the samples' 0)."""
     if df is None or df.empty or not {'smoothed', 'rejected', 'sample_type', 'inst_num'} <= set(df.columns):
         return df
     t = pd.to_datetime(df['analysis_datetime'], utc=True).dt.tz_localize(None).astype('int64').to_numpy()
     sm = pd.to_numeric(df['smoothed'], errors='coerce')
+    sm = sm.where(sm > 0)
+    df['smoothed'] = sm
     rej_std = df['sample_type'].eq('std') & (pd.to_numeric(df['rejected'], errors='coerce').fillna(0) != 0)
     inst_nums = pd.to_numeric(df['inst_num'], errors='coerce')
     for inst_num in inst_nums[rej_std].dropna().unique():
         mine = inst_nums == inst_num
-        good = (mine & ~rej_std & np.isfinite(sm) & (sm > 0)).to_numpy()
+        other = (mine & ~rej_std).to_numpy()            # the rows around: their curve, or none
         fix = (mine & rej_std).to_numpy()
-        if not good.any() or not fix.any():
+        if not other.any() or not fix.any():
             continue
-        order = np.argsort(t[good], kind='stable')
-        curve = np.interp(t[fix], t[good][order], sm.to_numpy(float)[good][order])
+        order = np.argsort(t[other], kind='stable')
+        to, so = t[other][order], sm.to_numpy(float)[other][order]
+        tf = t[fix]
+        i = np.searchsorted(to, tf, side='right')      # the next other row; i - 1 the one before
+        ok = (i > 0) & (i < len(to))
+        lo, hi = np.clip(i - 1, 0, len(to) - 1), np.clip(i, 0, len(to) - 1)
+        ok &= np.isfinite(so[lo]) & np.isfinite(so[hi])
+        span = (to[hi] - to[lo]).astype(float)
+        w = np.where(span > 0, (tf - to[lo]) / np.where(span > 0, span, 1), 0.0)
+        curve = np.where(ok, so[lo] + w * (so[hi] - so[lo]), np.nan)
         idx = df.index[fix]
         df.loc[idx, 'smoothed'] = curve
         df.loc[idx, 'normalized_resp'] = pd.to_numeric(df.loc[idx, 'response'], errors='coerce') / curve
