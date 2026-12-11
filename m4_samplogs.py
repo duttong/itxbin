@@ -34,7 +34,10 @@ m4_ingest.py pipeline:
      - test_num        validated equipment test number from a T####_ label,
                        else 0; validated test labels use run_type_num=10;
                        manual assignments on unchanged unprefixed
-                       labels survive reimport; sample/run types are unchanged
+                       labels survive reimport; sample/run types are unchanged.
+                       A test flask run as an ordinary flask (no T####_ label)
+                       gets its test's number from its hatsflask event after
+                       the events are linked (tag_test_flask_runs)
      - ccgg_event_num  CCGG event number for PFP flasks, and for CCGG flasks run
                        as flasks under their own id (e.g. GRF firn air
                        grf_12_may_26_#C14#11), else NULL
@@ -74,6 +77,7 @@ Usage:
     m4_samplogs.py -i -d 1Y   # same, covering the past year
     m4_samplogs.py -i --all   # same, covering all data since start_date
     m4_samplogs.py -i --all --refresh-serials 2026-11-19  # repair existing serials for this run date
+    m4_samplogs.py --tag-test-flasks  # tag test flasks run as flasks in all past M4 runs (once)
 """
 
 import argparse
@@ -701,8 +705,48 @@ class M4_SampleLogs(M4_Instrument):
         self.insert_ng_analysis(df)
         self.update_pfp_flask_port(df)
         self.link_hatsflask_events(df['dt_run'].min(), df['dt_run'].max())
+        self.tag_test_flask_runs(df['dt_run'].min(), df['dt_run'].max())
         df = self.return_analysis_nums(df)
         return df
+
+    def tag_test_flask_runs(self, start_time, end_time=None):
+        """ Set test_num on equipment test flasks run as ordinary flasks: rows with
+        test_num 0 whose hatsflask event is a test's (ccgg_equip.equip_tests_view).
+        Run after link_hatsflask_events. Sample and run types are unchanged, and a
+        reimport keeps the tag (insert_ng_analysis keeps test_num on unchanged,
+        unprefixed labels). start_time None = all rows (the one-time backfill).
+        Returns the number of rows tagged.
+        """
+        params = [self.inst_num]
+        where = ''
+        if start_time is not None:
+            if pd.isna(start_time):
+                return 0
+            where += ' AND a.analysis_time >= %s'
+            params.append(pd.Timestamp(start_time).strftime('%Y-%m-%d %H:%M:%S'))
+        if end_time is not None:
+            where += ' AND a.analysis_time <= %s'
+            params.append(pd.Timestamp(end_time).strftime('%Y-%m-%d %H:%M:%S'))
+        todo = self.db.doquery(f"""
+            SELECT e.test_num, COUNT(*) AS n
+              FROM hats.ng_analysis a
+              JOIN (SELECT DISTINCT test_num, hatsflask_event_num FROM ccgg_equip.equip_tests_view
+                     WHERE test_num > 0 AND hatsflask_event_num IS NOT NULL) e
+                ON e.hatsflask_event_num = a.hatsflask_event_num
+             WHERE a.inst_num = %s AND a.test_num = 0 {where}
+             GROUP BY e.test_num""", params) or []
+        if not todo:
+            return 0
+        self.db.doquery(f"""
+            UPDATE hats.ng_analysis a
+              JOIN (SELECT DISTINCT test_num, hatsflask_event_num FROM ccgg_equip.equip_tests_view
+                     WHERE test_num > 0 AND hatsflask_event_num IS NOT NULL) e
+                ON e.hatsflask_event_num = a.hatsflask_event_num
+               SET a.test_num = e.test_num
+             WHERE a.inst_num = %s AND a.test_num = 0 {where}""", params)
+        for r in todo:
+            print(f"Test {r['test_num']}: {r['n']} test flask analyses run as flasks, test_num set")
+        return sum(int(r['n']) for r in todo)
 
     def insert_ng_analysis(self, df):
         """
@@ -915,7 +959,7 @@ class M4_Serial_Numbers(M4_Instrument):
             where inst_num = {self.inst_num}
             and {serial_filter}
             and pair_id_num = 0
-            and port NOT in (1, 2, 12, 14)
+            and port NOT in (1, 2, 12)   -- zero air and PFP ports; port 14 (standard) gets its serial too
             and port_info not like "%zero%"
             and port_info not like "%junk%"
             and port_info != ''
@@ -1074,12 +1118,19 @@ if __name__ == '__main__':
                     help="Insert data into HATS DB tables (ng_analysis, etc.)")
     opt.add_argument("--refresh-serials", type=date.fromisoformat, metavar="YYYY-MM-DD",
                     help="Recheck existing tank serials for runs starting on this date (requires -i)")
+    opt.add_argument("--tag-test-flasks", action='store_true',
+                    help="Set test_num on every M4 analysis of an equipment test flask run as an "
+                         "ordinary flask (by its hatsflask event), then exit")
     
     options = opt.parse_args()
     if options.refresh_serials and not options.insert:
         opt.error("--refresh-serials requires -i/--insert")
     
     m4 = M4_SampleLogs()
+    if options.tag_test_flasks:
+        n = m4.tag_test_flask_runs(None)
+        print(f'test_num set on {n} M4 analyses.')
+        raise SystemExit(0)
     sn = M4_Serial_Numbers()
     
     if options.all:

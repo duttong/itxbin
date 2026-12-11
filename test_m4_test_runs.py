@@ -98,3 +98,28 @@ class MstarAirSampleExport(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class M4TestFlaskTags(unittest.TestCase):
+    def test_test_flasks_run_as_flasks_get_test_num(self):
+        from m4_samplogs import M4_SampleLogs
+        logs = M4_SampleLogs.__new__(M4_SampleLogs)
+        logs.inst_num = 192
+        logs.db = Mock()
+        logs.db.doquery.side_effect = [[{'test_num': 1056, 'n': 14}], None]
+        n = logs.tag_test_flask_runs('2026-03-11 09:00:00', '2026-03-17 18:00:00')
+        self.assertEqual(n, 14)
+        sql, params = logs.db.doquery.call_args.args
+        self.assertIn('SET a.test_num = e.test_num', sql)
+        self.assertIn('a.test_num = 0', sql)          # never re-tags a labelled test run
+        self.assertEqual(params, [192, '2026-03-11 09:00:00', '2026-03-17 18:00:00'])
+
+    def test_nothing_to_tag_makes_no_update(self):
+        from m4_samplogs import M4_SampleLogs
+        logs = M4_SampleLogs.__new__(M4_SampleLogs)
+        logs.inst_num = 192
+        logs.db = Mock()
+        logs.db.doquery.return_value = []
+        self.assertEqual(logs.tag_test_flask_runs(None), 0)
+        self.assertEqual(logs.db.doquery.call_count, 1)
+        self.assertEqual(logs.db.doquery.call_args.args[1], [192])
