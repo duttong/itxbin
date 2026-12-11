@@ -896,9 +896,11 @@ class Perseus_Instrument(HATS_DB_Functions):
         # PFP manifold: initial/final are 0 on PR2; evac/postflush PR1 only, to 2024-07
         'Manifold_Ppsia_initial': 10, 'Manifold_Ppsia_final': 9,
         'Manifold_Ppsia_evac': 8, 'Manifold_Ppsia_postflush': 30,
-        'baseline_start': 31, 'baseline_end': 32,       # PR1, 2025-01..2025-10
     }
-    ADDITIONAL_DATA_COLUMNS = tuple(ANCILLARY_NUMS)
+    # The chromatogram baseline levels of the compound shown, from hats.raw_data (as DataQC's
+    # prs_fetch_plot_data).  Not ancillary 31/32: those hold one compound's levels, PR1 2025-01..10 only.
+    RAW_LEVEL_COLUMNS = {'baseline_start': 'start_level', 'baseline_end': 'end_level'}
+    ADDITIONAL_DATA_COLUMNS = tuple(ANCILLARY_NUMS) + tuple(RAW_LEVEL_COLUMNS)
     EXCLUDE = [2, 4, 6, 7, 9]   # cal/test/blank/tank/burn: keep out of autoscale
     BASE_MARKER_SIZE = 40       # smaller than the 60 default -- prs loads a
                                  # full month of points per plot, not one run
@@ -1152,21 +1154,31 @@ class Perseus_Instrument(HATS_DB_Functions):
         df['rejected']   = df['rejected'].fillna(0).astype(int)
         df['suspicious'] = df['suspicious'].fillna(0).astype(int)
         df['has_info_tag'] = df['suspicious'].astype(bool)
-        df = self._add_ancillary(df)
+        df = self._add_ancillary(df, pnum)
 
         df = self._assign_run_time(df, pnum, start_date=start_date, end_date=end_date)
         df = self.add_port_labels(df)
 
         return df.sort_values('analysis_datetime')
 
-    def _add_ancillary(self, df):
-        """One column per ANCILLARY_NUMS entry from hats.ancillary_data, NaN where missing or -999.99."""
+    def _add_ancillary(self, df, pnum=None):
+        """One column per ANCILLARY_NUMS entry from hats.ancillary_data, NaN where missing or -999.99,
+        and the RAW_LEVEL_COLUMNS of compound pnum from hats.raw_data."""
         cols = self.ADDITIONAL_DATA_COLUMNS
         for c in cols:
             df[c] = np.nan
         nums = sorted({int(n) for n in df['analysis_num'].dropna()})
         if not nums:
             return df
+        if pnum is not None:
+            lv = self.db.doquery(f"""
+                SELECT analysis_num, {', '.join(self.RAW_LEVEL_COLUMNS.values())} FROM hats.raw_data
+                WHERE parameter_num = %s AND analysis_num IN ({','.join(map(str, nums))})""", [int(pnum)])
+            if lv:
+                lv = pd.DataFrame(lv).set_index('analysis_num')
+                an = df['analysis_num'].astype(int)
+                for c, src in self.RAW_LEVEL_COLUMNS.items():
+                    df[c] = an.map(lv[src].astype(float).mask(lambda v: v <= -999)).astype(float).values
         name = {v: k for k, v in self.ANCILLARY_NUMS.items()}
         rows = self.db.doquery(f"""
             SELECT analysis_num, ancillary_num, value FROM hats.ancillary_data

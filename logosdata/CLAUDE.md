@@ -293,7 +293,11 @@ hollow, or hidden with "Hide Rejected Data"; hidden legend ports hide too).
   Perseus (PRS) sets it to the names of `ANCILLARY_NUMS`, `hats.ancillary_data`
   values (keyed `(analysis_num, ancillary_num)`, names in `hats.ancillary_def`,
   written by `pr1_gcwerks2db.py`) that `load_data()` pivots on (`_add_ancillary()`,
-  -999.99 = NaN). The web Data view's "Additional (d)" menu reads the same list.
+  -999.99 = NaN), plus `baseline_start`/`baseline_end` (`RAW_LEVEL_COLUMNS`):
+  the shown compound's `hats.raw_data.start_level`/`end_level`, as DataQC's
+  `prs_fetch_plot_data` (ancillary 31/32 are one compound's levels, PR1
+  2025-01..10 only; not read). The web Data view's "Additional (d)" menu reads
+  the same list and greys choices with no non-zero value in the span shown.
   Add it to another instrument to enable it there. Columns missing from
   `self.run` are ignored.
 - The main axes is created first so `self.figure.axes[0]` is still the main
