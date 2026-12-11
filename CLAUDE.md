@@ -45,6 +45,13 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   Right slides it a month. An in situ tag-save refits every weekly fit of the span (3 months: ~15 weeks, ~7 s). PRS Recalc
   now takes at most 3 months (`PRS_RECALC_MAX_MONTHS`, it blocks the service); Queue takes the span. Cal weeks are never in
   a span. GC-run instruments (M4, FE3, BLD1) stay one run at a time.
+- **Sample sets (2026-12-11, PRS only):** the Data view's "Sample set" section (above the analyte list; omi logos_data.js
+  `computeSet()`, `PRS_TYPES`) replaces PRS's run type select: days (UTC), sample types (`pidx` = `SAMPLE_TYPE_NUM`), sites,
+  and ids (a number = exact flask id, pair id or PFP package; pair-flask; else text in sample id/tank/port info). Only the
+  set's points are drawn, selected, stepped and autoscaled (the standards' curve stays; values from everything loaded);
+  the mask is by row index and rebuilt for every new load (`syncSet()`). Its dates widen the months loaded (<= span_max).
+  Named sets are per browser (localStorage `ld_sets.<inst>`), not in the URL. Multi-Tag's "Select all shown" (every
+  instrument). With a set on, Copy to sends only the set's injections; other session changes wait (the note counts them).
 - **Some analytes only (2026-12-08):** Recalculate and Reload show analyte checkboxes (display name, `(channel)` for
   FE3/IE3; from `hats.analyte_list` by the instrument's inst_num, `job_analytes()` in the service). The job's
   `ng_ingest_jobs.analytes` (`sql/ng_ingest_jobs_analytes.sql`; NULL = all, also when every box is checked) holds
