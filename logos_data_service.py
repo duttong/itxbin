@@ -529,6 +529,33 @@ def last_data_time(page_id, inst):
     return t
 
 
+def op_palette(req):
+    """The Data view's point colours for an instrument, as rules logos_integ's results plot applies to its GCwerks rows
+    (run type k, port p) so both pages colour alike.  Mirrors each instrument's add_port_labels():
+    PRS by sample type (= GCwerks run type); M4 standards red, zero air black, flasks and PFPs by site, the rest grey;
+    FE3 and BLD1 by fixed port colours, FE3 flasks by site; IE3/CATS tab20 in sorted port order.  Sites (jet by latitude,
+    site_colors()) apply to rows logos_integ finds a flask or PFP event for (its ?a=sites).  M4's darker shades for a
+    second PFP package from one site in a run are not reproduced."""
+    inst = instrument_for(req['inst'])
+    hx = mcolors.to_hex
+    out = {'types': {}, 'ports': {}, 'sites': {}, 'tab20': None, 'other': None}
+    if inst.inst_id == 'prs':
+        out['types'] = {k: hx(v) for k, v in inst.SAMPLE_TYPE_COLORS.items()}
+        out['other'] = hx('gray')
+    elif inst.inst_id in ('m4', 'fe3', 'bld1'):
+        if inst.inst_id in ('m4', 'fe3'):
+            out['sites'] = {str(k): hx(v) for k, v in inst.site_colors().items()}
+        if inst.inst_id == 'm4':
+            out['types'] = {'std': hx('red'), 'zero': hx('black')}
+        else:
+            out['ports'] = {str(k): hx(v) for k, v in inst.COLOR_MAP.items()}
+        out['other'] = hx('gray')
+    elif is_insitu(inst):
+        cmap = matplotlib.colormaps['tab20']
+        out['tab20'] = [hx(cmap(i)) for i in range(20)]
+    return out
+
+
 def op_init(req):
     """What the page needs once per instrument."""
     inst = instrument_for(req['inst'])
@@ -2735,7 +2762,7 @@ def op_tsexport(req):
     return out
 
 
-OPS = {'ping': op_ping, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detrend': op_detrend, 'smooth': op_smooth,
+OPS = {'ping': op_ping, 'palette': op_palette, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detrend': op_detrend, 'smooth': op_smooth,
        'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo,
        'runnote': op_runnote, 'runnotesave': op_runnotesave, 'runtype': op_runtype,
        'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel, 'prsrecalc': op_prsrecalc,
