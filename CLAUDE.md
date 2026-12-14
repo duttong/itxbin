@@ -135,6 +135,12 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   for the whole run (`logos_lock.py`, `/var/tmp/logos-ingest-<m4|fe3|ie3-smo>.lock`), so a job and
   the cron run never overlap.
 
+- **Trends figure (2026-12-14, M4 only):** the Data view's Figures section, next to Thermo: one Additional column
+  (`hats.ng_ancillary_data`) for every injection over months or years, coloured by sample type (`run_type_num`; flasks one
+  type, zero air and tests off in the legend at first), with its own dates (default 2 years). Op `trend`
+  (`TREND_INSTS`, `TREND_TYPES`) in `logos_data_service.py`, `drawTrend()` in logos_data.js. The y axis fits the bulk
+  (quartiles +/- 4 IQR per type) unless Full scale; right-click opens the run. `pfp*` columns are read for PFPs only.
+
 ## LOGOS web Timeseries view
 
 - omi `hats/logos_data.php?view=ts` (+ `logos_ts.js`) is the desktop Timeseries tab. It shares the page with

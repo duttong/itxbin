@@ -26,6 +26,8 @@ writes must require a role here too.
                                                  the stored integration (GCwerks' or logosint's)
     {"op": "thermo", "inst": "m4", "run": "2026-11-13 11:13:00"}   the M4 GSPC thermocouples against the
                                                  run log's cryogen and valve timing (the Figures tab's figure)
+    {"op": "trend", "inst": "m4", "col": "net_pressure", "start": "2025-01-01", "end": "2026-12-31 23:59:59"}
+                                                 one Additional value for every injection in the dates (Trends figure)
 
     {"op": "tag", ...as load..., "mf_nums": [..], "tag": 141, "apply": true, "detrend": null, "save": true}
                                                  (with "save" the run is saved as by op save, in the same request)
@@ -581,6 +583,7 @@ def op_init(req):
         'week_cal': inst.inst_id in WEEK_CAL_INSTS,
         'week_methods': {str(k): v for k, v in inst.MF_METHOD_LABELS.items()} if inst.inst_id in WEEK_CAL_INSTS else None,
         'additional': [c for c in getattr(inst, 'ADDITIONAL_DATA_COLUMNS', ())],
+        'trend': inst.inst_id in TREND_INSTS,       # the Trends figure (op trend)
         'autoscale': {
             'by': 'rt' if by_type else 'port',
             'exclude': list(getattr(inst, 'EXCLUDE', []) or []),
@@ -2180,6 +2183,36 @@ def op_thermo(req):
     }
 
 
+TREND_INSTS = ('m4',)       # instruments whose ADDITIONAL_DATA_COLUMNS are hats.ng_ancillary_data columns
+TREND_TYPES = {8: 'std', 1: 'flask', 5: 'pfp', 7: 'tank', 6: 'zero', 10: 'test'}     # run_type_num -> the page's sample type
+
+
+def op_trend(req):
+    """One Additional value (hats.ng_ancillary_data) for every injection in a date range, by analysis time, with each
+    one's sample type: the Trends figure.  Reads the tables, not ng_data_processing_view, which has a row per analyte."""
+    inst = instrument_for(req['inst'])
+    if inst.inst_id not in TREND_INSTS:
+        return {'error': 'The Trends figure is for M4 only.'}
+    col = str(req['col'])
+    if col not in inst.ADDITIONAL_DATA_COLUMNS:       # also what makes it safe in the SQL
+        raise ValueError(f'unknown column {col!r}')
+    # The pfp_ columns are filled only for PFPs: -1 (pressures: 0 for other samples) where there is no value.
+    pfp = f'AND a.run_type_num = 5 AND x.{col} >= 0' if col.startswith('pfp') else ''
+    rows = inst.doquery(
+        f'SELECT a.analysis_time t, a.run_time run, a.run_type_num rt, a.port_info label, x.{col} v '
+        'FROM hats.ng_analysis a JOIN hats.ng_ancillary_data x ON x.analysis_num = a.num '
+        f'WHERE a.inst_num = %s AND a.analysis_time BETWEEN %s AND %s AND x.{col} IS NOT NULL {pfp} '
+        'ORDER BY a.analysis_time', [int(inst.inst_num), _date(req['start']), _date(req['end'])]) or []
+    df = pd.DataFrame(rows, columns=['t', 'run', 'rt', 'label', 'v'])
+    df['type'] = pd.to_numeric(df['rt']).map(TREND_TYPES)
+    df = df[df['type'].notna()]
+    runs = _column(df['run'], 'time')
+    names = list(dict.fromkeys(runs))                 # each run once; 'run' is the index into 'runs'
+    at = {r: k for k, r in enumerate(names)}
+    return {'col': col, 't': _column(df['t'], 'time'), 'v': _column(df['v'], 'num'), 'type': df['type'].tolist(),
+            'label': _column(df['label'], 'str'), 'run': [at[r] for r in runs], 'runs': names}
+
+
 # ---------------------------------------------------------------- Load page: jobs (hats.ng_ingest_jobs)
 # The LOGOS Load page queues ingest jobs here; logos_jobs.py on catsdata runs them (its INSTS says which
 # instruments and what each action runs).
@@ -2763,14 +2796,14 @@ def op_tsexport(req):
 
 
 OPS = {'ping': op_ping, 'palette': op_palette, 'init': op_init, 'runs': op_runs, 'load': op_load, 'detrend': op_detrend, 'smooth': op_smooth,
-       'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo,
+       'chrom': op_chrom, 'cal': op_cal, 'calcurves': op_calcurves, 'calsave': op_calsave, 'calweeks': op_calweeks, 'calweek': op_calweek, 'calweeksave': op_calweeksave, 'calweekmf': op_calweekmf, 'tag': op_tag, 'comment': op_comment, 'save': op_save, 'copyall': op_copyall, 'thermo': op_thermo, 'trend': op_trend,
        'runnote': op_runnote, 'runnotesave': op_runnotesave, 'runtype': op_runtype,
        'jobs': op_jobs, 'jobqueue': op_jobqueue, 'jobcancel': op_jobcancel, 'prsrecalc': op_prsrecalc,
        'tsinit': op_tsinit, 'ts': op_ts, 'tstags': op_tstags, 'tstag': op_tstag, 'tscomment': op_tscomment, 'tsexport': op_tsexport,
        'tsrelstd': op_tsrelstd, 'tspreview': op_tspreview, 'tsmeans': op_tsmeans}
 
 
-READ_OPS = {'ping', 'init', 'runs', 'load', 'smooth', 'chrom', 'cal', 'calcurves', 'calweeks', 'calweek', 'detrend', 'thermo', 'runnote', 'jobs',
+READ_OPS = {'ping', 'init', 'runs', 'load', 'smooth', 'chrom', 'cal', 'calcurves', 'calweeks', 'calweek', 'detrend', 'thermo', 'trend', 'runnote', 'jobs',
             'tsinit', 'ts', 'tstags', 'tsexport', 'tsrelstd', 'tspreview', 'tsmeans'}
 
 
