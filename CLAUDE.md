@@ -142,7 +142,7 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (quartiles +/- 4 IQR per type) unless Full scale; right-click opens the run. `pfp*` columns are read for PFPs only.
   Confirmed M4 events (`hats.ng_inst_logs` rows with `event_label`, `event_status='confirmed'`; reviewed on omi
   `hats/m4_events.php`) are drawn as labelled lines, coloured and switched by category (dryer off at first).
-  After repeller the menu offers HFC-134a and nPent area/net_pressure, not normalized (2026-12-15, Scott's MSD response and Mg dryer
+  After repeller the menu offers HFC-134a and nPent area/p (area / net_pressure), not normalized (2026-12-15, Scott's MSD response and Mg dryer
   diagnostics; `TREND_RESP`, op init `trend_values`, op trend `area:<pnum>` from `load_data()`; normalized `resp:` dropped, `TREND_RESP_KINDS`, ~2.4 s for two years).
 - **Figures in the URL (2026-12-15):** the open figure is `fig=<name>` with its settings as `fig.<key>=<value>`
   (`syncUrl()`; each `FIGS` entry's `url()` / `fromUrl()`, read once at start). Trends: `v`, `from`, `to`, `hide`, `ev` (both
