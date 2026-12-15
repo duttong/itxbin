@@ -144,6 +144,9 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   `hats/m4_events.php`) are drawn as labelled lines, coloured and switched by category (dryer off at first).
   After repeller the menu offers HFC-134a and nPent area/net_pressure, not normalized (2026-12-15, Scott's MSD response and Mg dryer
   diagnostics; `TREND_RESP`, op init `trend_values`, op trend `area:<pnum>` from `load_data()`; normalized `resp:` dropped, `TREND_RESP_KINDS`, ~2.4 s for two years).
+- **Figures in the URL (2026-12-15):** the open figure is `fig=<name>` with its settings as `fig.<key>=<value>`
+  (`syncUrl()`; each `FIGS` entry's `url()` / `fromUrl()`, read once at start). Trends: `v`, `from`, `to`, `hide`, `ev` (both
+  always written, empty = none off), `full`, `x` (zoom). Thermo has neither (follows `run`). A new figure adds its own two.
 
 ## LOGOS web Timeseries view
 
