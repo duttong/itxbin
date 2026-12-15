@@ -2187,9 +2187,22 @@ TREND_INSTS = ('m4',)       # instruments whose ADDITIONAL_DATA_COLUMNS are hats
 TREND_TYPES = {8: 'std', 1: 'flask', 5: 'pfp', 7: 'tank', 6: 'zero', 10: 'test'}     # run_type_num -> the page's sample type
 
 
+def _trend_events(inst, start, end):
+    """The confirmed instrument events in a date range (hats.ng_inst_logs rows with an event_label, reviewed on omi
+    hats/m4_events.php), for the Trends figure's lines."""
+    rows = inst.doquery(
+        'SELECT l.note_datetime t, l.event_label label, l.note detail, c.category cat FROM hats.ng_inst_logs l '
+        'LEFT JOIN hats.ng_inst_log_category_map m ON m.log_idx = l.idx AND m.is_primary = 1 '
+        'LEFT JOIN hats.ng_inst_logs_categories c ON c.idx = m.category_idx '
+        "WHERE l.inst_num = %s AND l.event_label IS NOT NULL AND l.event_status = 'confirmed' "
+        'AND l.note_datetime BETWEEN %s AND %s ORDER BY l.note_datetime, l.idx', [int(inst.inst_num), start, end]) or []
+    return [{'t': pd.Timestamp(r['t']).strftime('%Y-%m-%d %H:%M:%S'), 'label': r['label'], 'detail': r['detail'] or '',
+             'cat': r['cat'] or 'other'} for r in rows]
+
+
 def op_trend(req):
     """One Additional value (hats.ng_ancillary_data) for every injection in a date range, by analysis time, with each
-    one's sample type: the Trends figure.  Reads the tables, not ng_data_processing_view, which has a row per analyte."""
+    one's sample type, and the confirmed instrument events: the Trends figure.  Reads the tables, not ng_data_processing_view, which has a row per analyte."""
     inst = instrument_for(req['inst'])
     if inst.inst_id not in TREND_INSTS:
         return {'error': 'The Trends figure is for M4 only.'}
@@ -2198,11 +2211,12 @@ def op_trend(req):
         raise ValueError(f'unknown column {col!r}')
     # The pfp_ columns are filled only for PFPs: -1 (pressures: 0 for other samples) where there is no value.
     pfp = f'AND a.run_type_num = 5 AND x.{col} >= 0' if col.startswith('pfp') else ''
+    start, end = _date(req['start']), _date(req['end'])
     rows = inst.doquery(
         f'SELECT a.analysis_time t, a.run_time run, a.run_type_num rt, a.port_info label, x.{col} v '
         'FROM hats.ng_analysis a JOIN hats.ng_ancillary_data x ON x.analysis_num = a.num '
         f'WHERE a.inst_num = %s AND a.analysis_time BETWEEN %s AND %s AND x.{col} IS NOT NULL {pfp} '
-        'ORDER BY a.analysis_time', [int(inst.inst_num), _date(req['start']), _date(req['end'])]) or []
+        'ORDER BY a.analysis_time', [int(inst.inst_num), start, end]) or []
     df = pd.DataFrame(rows, columns=['t', 'run', 'rt', 'label', 'v'])
     df['type'] = pd.to_numeric(df['rt']).map(TREND_TYPES)
     df = df[df['type'].notna()]
@@ -2210,7 +2224,8 @@ def op_trend(req):
     names = list(dict.fromkeys(runs))                 # each run once; 'run' is the index into 'runs'
     at = {r: k for k, r in enumerate(names)}
     return {'col': col, 't': _column(df['t'], 'time'), 'v': _column(df['v'], 'num'), 'type': df['type'].tolist(),
-            'label': _column(df['label'], 'str'), 'run': [at[r] for r in runs], 'runs': names}
+            'label': _column(df['label'], 'str'), 'run': [at[r] for r in runs], 'runs': names,
+            'events': _trend_events(inst, start, end)}
 
 
 # ---------------------------------------------------------------- Load page: jobs (hats.ng_ingest_jobs)

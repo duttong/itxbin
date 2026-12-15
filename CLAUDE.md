@@ -140,6 +140,8 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   type, zero air and tests off in the legend at first), with its own dates (default 2 years). Op `trend`
   (`TREND_INSTS`, `TREND_TYPES`) in `logos_data_service.py`, `drawTrend()` in logos_data.js. The y axis fits the bulk
   (quartiles +/- 4 IQR per type) unless Full scale; right-click opens the run. `pfp*` columns are read for PFPs only.
+  Confirmed M4 events (`hats.ng_inst_logs` rows with `event_label`, `event_status='confirmed'`; reviewed on omi
+  `hats/m4_events.php`) are drawn as labelled lines, coloured and switched by category (dryer off at first).
 
 ## LOGOS web Timeseries view
 

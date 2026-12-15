@@ -144,6 +144,13 @@ def run_commands(gcd: Path, yymm: str, range_args: list[str], steps: set, params
             continue
         logging.info(f"Running: {' '.join(cmd)}")
         subprocess.run(cmd, check=True)
+    if "import" in steps:
+        # EMV, filament and repeller into ng_ancillary_data.  Not needed by any other step, so a failure is only logged.
+        cmd = ["/hats/gc/itxbin/m4_ms_tune.py", "-i", *range_args]
+        logging.info(f"Running: {' '.join(cmd)}")
+        code = subprocess.run(cmd).returncode
+        if code:
+            logging.warning(f"m4_ms_tune.py failed (exit {code}); EMV, filament and repeller not loaded")
 
 
 def main():

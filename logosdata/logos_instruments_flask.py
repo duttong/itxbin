@@ -32,7 +32,9 @@ class M4_Instrument(HATS_DB_Functions):
         'low_flow', 'cryocount', 'loflocount', 'last_flow', 'last_vflow',
         'pfpopen', 'pfpclose', 'pfp_press1', 'pfp_press2', 'pfp_press3',
         'trap_cold', 'trap_hot',
+        'emv', 'filament', 'repeller',
     )
+    MS_TUNE_COLUMNS = ('emv', 'filament', 'repeller')    # hats.ng_ancillary_data only (m4_ms_tune.py), not in the view
     # Require >=3 unrejected injections for a calibration row, matching FE3.
     # A num=1/2 group has too few injections for a meaningful stddev and
     # can silently skew a caldrift fit even though it's excluded from the
@@ -70,6 +72,17 @@ class M4_Instrument(HATS_DB_Functions):
         self.norm = Normalizing(self.inst_id, self.STANDARD_RUN_TYPE, 'run_type_num', self.response_type)
         self.calibration_inst_ids = ('M1', 'm1', 'M3', 'm3', 'M4')
                 
+    def _add_ms_tune(self, df):
+        """The mass spec settings of each injection (MS_TUNE_COLUMNS), NaN where not loaded."""
+        nums = sorted({int(n) for n in df['analysis_num'].dropna()})
+        rows = self.db.doquery(f"""
+            SELECT analysis_num, {', '.join(self.MS_TUNE_COLUMNS)} FROM hats.ng_ancillary_data
+            WHERE analysis_num IN ({','.join(map(str, nums))})""") if nums else None
+        tune = pd.DataFrame(rows or [], columns=['analysis_num', *self.MS_TUNE_COLUMNS]).set_index('analysis_num')
+        for c in self.MS_TUNE_COLUMNS:
+            df[c] = df['analysis_num'].map(tune[c].astype(float)).astype(float)
+        return df
+
     def load_data(self, pnum, channel=None, run_type_num=None, start_date=None, end_date=None, verbose=True):
         """Load data from the database with date filtering.
         Args:
@@ -132,6 +145,7 @@ class M4_Instrument(HATS_DB_Functions):
         df['net_pressure']      = df['net_pressure'].astype(float)
         df['area']              = df['area']/df['net_pressure']         # response per pressure
         df['mole_fraction']     = df['mole_fraction'].astype(float)
+        df = self._add_ms_tune(df)
         df = self.norm.merge_smoothed_data(df)
         df['parameter_num']     = pnum
 
