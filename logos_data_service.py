@@ -2191,7 +2191,9 @@ TREND_TYPES = {8: 'std', 1: 'flask', 5: 'pfp', 7: 'tank', 6: 'zero', 10: 'test'}
 # response per pressure (area / net_pressure), not normalized.  Scott Clingan's diagnostics: HFC-134a for the MSD's
 # response, n-pentane for the Mg(ClO4)2 dryer (2026-12-15).
 TREND_RESP = {'m4': {20: 'HFC-134a', 56: 'nPent'}}
-TREND_RESP_KINDS = {'resp': ('norm. resp.', 'normalized_resp'), 'area': ('area/net_pressure', 'area')}
+# 'resp' (normalized) was offered first; Geoff dropped it 2026-12-15 (area/net_pressure is the more useful one).
+# To offer it again, add 'resp': ('norm. resp.', 'normalized_resp') below.
+TREND_RESP_KINDS = {'area': ('area/net_pressure', 'area')}
 TREND_RESP_AFTER = 'repeller'
 
 
