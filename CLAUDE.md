@@ -142,6 +142,8 @@ converted (being retired; `cats_gcwerks2db.py --end` stays exclusive for logosin
   (quartiles +/- 4 IQR per type) unless Full scale; right-click opens the run. `pfp*` columns are read for PFPs only.
   Confirmed M4 events (`hats.ng_inst_logs` rows with `event_label`, `event_status='confirmed'`; reviewed on omi
   `hats/m4_events.php`) are drawn as labelled lines, coloured and switched by category (dryer off at first).
+  After repeller the menu offers HFC-134a and nPent normalized response (2026-12-15, Scott's MSD response and Mg dryer
+  diagnostics; `TREND_RESP`, op init `trend_values`, op trend `resp:<pnum>` from `load_data()`, ~2.4 s for two years).
 
 ## LOGOS web Timeseries view
 
