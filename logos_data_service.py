@@ -584,6 +584,7 @@ def op_init(req):
         'week_methods': {str(k): v for k, v in inst.MF_METHOD_LABELS.items()} if inst.inst_id in WEEK_CAL_INSTS else None,
         'additional': [c for c in getattr(inst, 'ADDITIONAL_DATA_COLUMNS', ())],
         'trend': inst.inst_id in TREND_INSTS,       # the Trends figure (op trend)
+        'trend_values': trend_values(inst) if inst.inst_id in TREND_INSTS else None,
         'autoscale': {
             'by': 'rt' if by_type else 'port',
             'exclude': list(getattr(inst, 'EXCLUDE', []) or []),
@@ -2185,6 +2186,20 @@ def op_thermo(req):
 
 TREND_INSTS = ('m4',)       # instruments whose ADDITIONAL_DATA_COLUMNS are hats.ng_ancillary_data columns
 TREND_TYPES = {8: 'std', 1: 'flask', 5: 'pfp', 7: 'tank', 6: 'zero', 10: 'test'}     # run_type_num -> the page's sample type
+# Analytes whose normalized response the Trends figure also offers ('resp:<pnum>', listed after `TREND_RESP_AFTER`), as
+# load_data computes it (response per pressure over the standards' smoothed curve).  Scott Clingan's diagnostics:
+# HFC-134a for the MSD's response, n-pentane for the Mg(ClO4)2 dryer (2026-12-15).
+TREND_RESP = {'m4': {20: 'HFC-134a norm. resp.', 56: 'nPent norm. resp.'}}
+TREND_RESP_AFTER = 'repeller'
+
+
+def trend_values(inst):
+    """The Trends figure's values, [value, label] in menu order: the Additional columns, then each TREND_RESP
+    analyte's normalized response after TREND_RESP_AFTER (or at the end)."""
+    cols = [[c, c] for c in getattr(inst, 'ADDITIONAL_DATA_COLUMNS', ())]
+    resp = [[f'resp:{p}', name] for p, name in TREND_RESP.get(inst.inst_id, {}).items()]
+    at = next((k + 1 for k, (c, _) in enumerate(cols) if c == TREND_RESP_AFTER), len(cols))
+    return cols[:at] + resp + cols[at:]
 
 
 def _trend_events(inst, start, end):
@@ -2207,23 +2222,42 @@ def op_trend(req):
     if inst.inst_id not in TREND_INSTS:
         return {'error': 'The Trends figure is for M4 only.'}
     col = str(req['col'])
-    if col not in inst.ADDITIONAL_DATA_COLUMNS:       # also what makes it safe in the SQL
+    names = dict(trend_values(inst))
+    if col not in names:       # also what makes it safe in the SQL
         raise ValueError(f'unknown column {col!r}')
+    start, end = _date(req['start']), _date(req['end'])
+    if col.startswith('resp:'):
+        return _trend_resp(inst, col, names[col], start, end)
     # The pfp_ columns are filled only for PFPs: -1 (pressures: 0 for other samples) where there is no value.
     pfp = f'AND a.run_type_num = 5 AND x.{col} >= 0' if col.startswith('pfp') else ''
-    start, end = _date(req['start']), _date(req['end'])
     rows = inst.doquery(
         f'SELECT a.analysis_time t, a.run_time run, a.run_type_num rt, a.port_info label, x.{col} v '
         'FROM hats.ng_analysis a JOIN hats.ng_ancillary_data x ON x.analysis_num = a.num '
         f'WHERE a.inst_num = %s AND a.analysis_time BETWEEN %s AND %s AND x.{col} IS NOT NULL {pfp} '
         'ORDER BY a.analysis_time', [int(inst.inst_num), start, end]) or []
-    df = pd.DataFrame(rows, columns=['t', 'run', 'rt', 'label', 'v'])
+    return _trend_reply(inst, col, col, pd.DataFrame(rows, columns=['t', 'run', 'rt', 'label', 'v']), start, end)
+
+
+def _trend_resp(inst, col, name, start, end):
+    """op trend for 'resp:<pnum>': the analyte's normalized response, from load_data (runs by run_time, as the Data
+    view; ~2 s for two years of M4)."""
+    df = inst.load_data(int(col.split(':')[1]), start_date=start, end_date=end, verbose=False)
+    if df.empty:
+        df = pd.DataFrame(columns=['t', 'run', 'rt', 'label', 'v'])
+    else:
+        df = pd.DataFrame({'t': df['analysis_datetime'], 'run': df['run_time'], 'rt': df['run_type_num'],
+                           'label': df['port_info'], 'v': df['normalized_resp']})
+        df = df[pd.to_numeric(df['v'], errors='coerce').notna()].sort_values('t')
+    return _trend_reply(inst, col, name, df, start, end)
+
+
+def _trend_reply(inst, col, name, df, start, end):
     df['type'] = pd.to_numeric(df['rt']).map(TREND_TYPES)
     df = df[df['type'].notna()]
     runs = _column(df['run'], 'time')
     names = list(dict.fromkeys(runs))                 # each run once; 'run' is the index into 'runs'
     at = {r: k for k, r in enumerate(names)}
-    return {'col': col, 't': _column(df['t'], 'time'), 'v': _column(df['v'], 'num'), 'type': df['type'].tolist(),
+    return {'col': col, 'name': name, 't': _column(df['t'], 'time'), 'v': _column(df['v'], 'num'), 'type': df['type'].tolist(),
             'label': _column(df['label'], 'str'), 'run': [at[r] for r in runs], 'runs': names,
             'events': _trend_events(inst, start, end)}
 
