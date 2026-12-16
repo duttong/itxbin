@@ -395,13 +395,22 @@ class M4_Instrument(HATS_DB_Functions):
         out['mole_fraction'] = out['analysis_num'].map(mf)
         return out
 
-    def cfc113a_response_factors(self, run_date):
+    def cfc113a_response_factors(self, run_date, ref_tank=None):
         """
         Return the molar response factors R1–R4 from hats.ng_cfc113a
         for the row whose date window contains run_date.
 
+        The factors are relative to the reference gas, so when ref_tank (the
+        run's standard, e.g. 'esx-3608') is given, a row whose ref_tank has
+        the same tank number wins over the others in the window.  A new
+        reference therefore gets its own open-ended row (m4_ref_tank.php
+        writes one) and runs still on the old tank keep the old factors,
+        whatever the day of the switch.  Without a match, the newest row in
+        the window, as before.
+
         Args:
             run_date: datetime, date, or Timestamp of the GC run.
+            ref_tank: the run's standard port_info, optional.
         Returns:
             dict with keys R1, R2, R3, R4, or None if no row matches.
         """
@@ -409,17 +418,24 @@ class M4_Instrument(HATS_DB_Functions):
             run_date = run_date.date()
         result = self.doquery(
             """
-            SELECT R1, R2, R3, R4
+            SELECT ref_tank, R1, R2, R3, R4
             FROM hats.ng_cfc113a
             WHERE inst_num = %s
               AND datetime_start <= %s
               AND (datetime_stop > %s OR datetime_stop IS NULL)
             ORDER BY num DESC
-            LIMIT 1
             """,
             [self.inst_num, run_date, run_date]
         )
-        return result[0] if result else None
+        if not result:
+            return None
+        if ref_tank:
+            want = self._scale_tank_digits(str(ref_tank)).lstrip('0')
+            for row in result:
+                have = ''.join(filter(str.isdigit, str(row.get('ref_tank') or ''))).lstrip('0')
+                if want and have == want:
+                    return row
+        return result[0]
 
     def load_data_cfc113a(self, start_date=None, end_date=None):
         """
@@ -460,7 +476,8 @@ class M4_Instrument(HATS_DB_Functions):
             MFA = (RX - RY * R2/R4) / (R1 - R3 * R2/R4)     [CFC-113]
             MFB = (RY - MFA * R3) / R4                      [CFC-113a]
 
-        R1–R4 are fetched from hats.ng_cfc113a by run_time date window.
+        R1–R4 are fetched from hats.ng_cfc113a by run_time date window and the
+        run's reference tank (cfc113a_response_factors).
 
         Args:
             df: DataFrame returned by load_data_cfc113a(), with columns
@@ -482,7 +499,11 @@ class M4_Instrument(HATS_DB_Functions):
 
         for rt, grp in df.groupby('run_time'):
             if rt not in rf_cache:
-                rf_cache[rt] = self.cfc113a_response_factors(rt)
+                ref_tank = None
+                if 'port_info' in grp and 'run_type_num' in grp:
+                    std = grp.loc[grp['run_type_num'] == self.STANDARD_RUN_TYPE, 'port_info'].dropna()
+                    ref_tank = std.iat[0] if not std.empty else None
+                rf_cache[rt] = self.cfc113a_response_factors(rt, ref_tank)
             rf = rf_cache[rt]
 
             if rf is None:
