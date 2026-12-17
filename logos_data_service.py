@@ -11,7 +11,7 @@ unix socket (default /dev/shm/logos_data.sock; /tmp is private to php-fpm on
 omi). Only the web server's user and the user running the service may
 connect (SO_PEERCRED).
 
-The page decides who may do what (hats.omv2_users 'integ:<inst>' rights, as
+The page decides who may do what (dbutils app permissions, app 'lds', as
 logos_integ.php) and sends the signed-in person as "user" and their role on
 the instrument as "role" (rw, admin or null = view only). Anything that
 writes must require a role here too.
