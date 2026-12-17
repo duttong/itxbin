@@ -40,6 +40,10 @@ Moved from CLAUDE.md 2026-12-15.
   (`ingest_common.parse_params()`; a pnum without channel = every channel it has). M4's CFC-113/113a are linked
   (`JOB_LINKED_ANALYTES`): one checks both. PRS reload has no checkboxes (no recalc step). The service checks
   for the column, so the page shows no checkboxes until the DDL is run.
+- **Shorter analyte lists (2026-12-17):** `analytes =` in logos_data.conf `[instrument.<id>]` cuts the Data view's list
+  (`shown_analytes()`), and Timeseries' by compound (`_ts_shown()`); `[instrument.cats.<site>]` wins for one CATS site (SUM:
+  empty = all). Read at each init, no restart. Data's Copy Tags to all still reaches the hidden ones; Timeseries' Tags go to
+  does not. The desktop and the Load page ignore it.
 - **PRS analyte usage ranges (2026-12-09):** `hats.analyte_list.start_date` / `end_date` for inst 58 and 238 are filled
   (`sql/analyte_list_prs_dates.sql`): start = the instrument's first analysis (the same for all its analytes), end = NULL
   while measured, else the last analysis with a GCwerks peak in `hats.raw_data` (no peak = not analysed); end = start =

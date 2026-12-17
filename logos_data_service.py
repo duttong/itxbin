@@ -437,6 +437,20 @@ def analyte_list(instrument):
     return [{'name': name, 'pnum': int(pnum), 'channel': channel_of(name)} for name, pnum in instrument.analytes.items()]
 
 
+def shown_analytes(inst, cfg):
+    """analyte_list(inst) cut to the names in logos_data.conf's `analytes` (the web pages' lists only): [instrument.<id>],
+    or for one CATS site [instrument.cats.<site>], which wins.  No setting, or an empty one, shows every analyte.  The
+    rest stay analytes of the instrument: Copy Tags to all, refits and the batches still cover them."""
+    known = analyte_list(inst)
+    section = f'instrument.{inst.inst_id}'
+    site = f"{section}.{getattr(inst, 'site', None)}"
+    names = cfg.get(site, 'analytes', fallback=None)
+    if names is None:
+        names = cfg.get(section, 'analytes', fallback='')
+    want = {n.strip() for n in names.split(',') if n.strip()}
+    return [a for a in known if a['name'] in want] or known
+
+
 # The instruments whose analytes carry usage ranges (hats.analyte_list start_date / end_date, sql/analyte_list_prs_dates.sql):
 # the page greys an analyte not measured in its dates.  PRS only for now; others' dates are not curated.
 ANALYTE_RANGE_INSTS = {'prs'}
@@ -591,7 +605,7 @@ def op_init(req):
             'standard': getattr(inst, 'STANDARD_RUN_TYPE', None) if by_type else getattr(inst, 'STANDARD_PORT_NUM', None),
             'standard_ports': list(getattr(inst, 'AUTOSCALE_STANDARD_PORTS', None) or []),
         },
-        'analytes': analyte_list(inst),
+        'analytes': shown_analytes(inst, cfg),
         'analyte_ranges': analyte_ranges(inst),      # PRS: when each analyte was measured (the page greys the others)
         'default_analyte': cfg.get(section, 'default_analyte', fallback=None),
         'run_types': run_types,
@@ -2582,7 +2596,7 @@ def op_tsinit(req):
         'prs_tags': prs_tag_panel(inst) if inst.inst_id == 'prs' else None,     # PRS's own Multi-Tag panel (no S tags here)
         'months': by_month(inst),
         'relstd': not is_insitu(inst) and not is_read_only(inst),      # the Relative Stddev figure reads the ng tables
-        'analytes': list(ts.analytes),
+        'analytes': _ts_shown(inst, cfg, ts.analytes),
         'pnums': {name: int(p) for name, p in ts.analytes.items()},
         'analyte_ranges': _ts_analyte_ranges(inst, ts.analytes),      # PRS: when each was measured (greyed outside the years)
         'linked_pnums': [list(g) for g in LINKED_PNUMS.get(inst.inst_id, [])],
@@ -2653,6 +2667,15 @@ def _ts_named(inst):
     for name, p in inst.analytes.items():
         out.setdefault(re.sub(r'\s+\([^()]+\)\s*$', '', name), p)
     return out
+
+
+def _ts_shown(inst, cfg, names):
+    """The Timeseries view's list: names cut to logos_data.conf's `analytes` as the Data page's is (shown_analytes).  In
+    situ a compound stays while any of its channels is listed."""
+    shown = {a['name'] for a in shown_analytes(inst, cfg)}
+    if is_insitu(inst):
+        shown = {re.sub(r'\s+\([^()]+\)\s*$', '', n) for n in shown}
+    return [n for n in names if n in shown]
 
 
 def _ts_targets(inst, req):
