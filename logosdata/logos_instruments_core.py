@@ -982,7 +982,10 @@ class HATS_DB_Functions(LOGOS_Instruments):
         Like scale_assignments(), this reads hats.scale_assignments_view and
         picks the most recent fill whose start_date is on or before run_date
         (latest fill when run_date is None), so refilled tanks resolve to the
-        value for the fill actually in use. The view collapses scale assignments
+        value for the fill actually in use. The view keeps every record; only
+        current_assignment = 1 rows (the newest assign_date of each serial, scale
+        and start_date) are read, so re-assigning a start date replaces the old
+        value instead of tying with it. The view collapses scale assignments
         across instruments, so the previous inst_num filter is dropped: a tank's
         assigned value is a property of the tank/fill, not of the measuring
         instrument, and fills for one tank are scattered across inst_nums.
@@ -1002,6 +1005,7 @@ class HATS_DB_Functions(LOGOS_Instruments):
             where serial_number like '%{tank}%'
               and parameter_num = {pnum}
               and current_scale = 1
+              and current_assignment = 1
               {date_clause}
             ORDER BY start_date DESC
             LIMIT 1;
@@ -1038,6 +1042,7 @@ class HATS_DB_Functions(LOGOS_Instruments):
             where serial_number like '%{self._scale_tank_digits(tank)}%'
               and parameter_num = {pnum}
               and current_scale = 1
+              and current_assignment = 1
             ORDER BY start_date DESC;
         """
         rows = [r for r in (self.db.doquery(sql) or []) if r['start_date'] is not None]
